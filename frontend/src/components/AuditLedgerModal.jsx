@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Lock, ShieldCheck, RefreshCw, Key, FileCode } from 'lucide-react';
 import { API_BASE as DEFAULT_API_BASE } from '../lib/api';
+import { api } from '../services/api';
 
 export default function AuditLedgerModal({ isOpen, onClose, API_BASE = DEFAULT_API_BASE }) {
   const [trail, setTrail] = useState([]);
@@ -16,16 +17,12 @@ export default function AuditLedgerModal({ isOpen, onClose, API_BASE = DEFAULT_A
   const loadAuditData = async () => {
     setLoading(true);
     try {
-      const resTrail = await fetch(`${API_BASE}/audit/trail`);
-      if (resTrail.ok) {
-        const d = await resTrail.json();
-        setTrail(d.records || []);
-      }
-      const resVerify = await fetch(`${API_BASE}/audit/verify`);
-      if (resVerify.ok) {
-        const v = await resVerify.json();
-        setVerification(v);
-      }
+      const [d, v] = await Promise.all([
+        api.getAuditTrail(),
+        api.verifyAuditTrail(),
+      ]);
+      setTrail(d?.records || []);
+      setVerification(v || null);
     } catch (e) {
       console.error("Audit load error", e);
     } finally {
@@ -34,6 +31,9 @@ export default function AuditLedgerModal({ isOpen, onClose, API_BASE = DEFAULT_A
   };
 
   if (!isOpen) return null;
+
+  const isVerified = !!(verification?.valid ?? verification?.verified);
+  const verifiedCount = verification?.verified_records ?? verification?.records_verified ?? 0;
 
   return (
     <div style={{
@@ -101,7 +101,7 @@ export default function AuditLedgerModal({ isOpen, onClose, API_BASE = DEFAULT_A
         {/* Verification Status Banner */}
         <div style={{
           padding: '14px 24px',
-          background: verification?.verified ? '#f0fdf4' : '#fffbeb',
+          background: isVerified ? '#f0fdf4' : '#fffbeb',
           borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           justifyContent: 'space-between',
@@ -110,13 +110,13 @@ export default function AuditLedgerModal({ isOpen, onClose, API_BASE = DEFAULT_A
           gap: '10px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ShieldCheck size={20} color={verification?.verified ? '#16a34a' : '#d97706'} />
+            <ShieldCheck size={20} color={isVerified ? '#16a34a' : '#d97706'} />
             <div>
-              <div style={{ fontSize: '0.86rem', fontWeight: 700, color: verification?.verified ? '#14532d' : '#92400e' }}>
-                {verification?.verified ? 'CRYPTOGRAPHIC INTEGRITY VERIFIED (NO TAMPERING)' : 'Verifying Ledger State...'}
+              <div style={{ fontSize: '0.86rem', fontWeight: 700, color: isVerified ? '#14532d' : '#92400e' }}>
+                {isVerified ? 'CRYPTOGRAPHIC INTEGRITY VERIFIED (NO TAMPERING)' : 'Verifying Ledger State...'}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                Verified records: {verification?.records_verified || 0} • Current chain root verified against Genesis Block
+                Verified records: {verifiedCount} • Current chain root verified against Genesis Block
               </div>
             </div>
           </div>

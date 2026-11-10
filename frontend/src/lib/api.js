@@ -8,6 +8,20 @@
  * - Environment Variable Overrides (VITE_API_BASE)
  */
 
+export function isStaticFirebaseHost() {
+  if (typeof window === 'undefined') return false;
+  const { hostname } = window.location;
+  return hostname.endsWith('.web.app') || hostname.endsWith('.firebaseapp.com');
+}
+
+export function hasRemoteBackend() {
+  if (typeof window === 'undefined') return true;
+  if (import.meta.env?.VITE_API_BASE) return true;
+  // Static Firebase Hosting without VITE_API_BASE has no /api backend proxy
+  if (isStaticFirebaseHost()) return false;
+  return true;
+}
+
 export function getApiBase() {
   if (typeof window === 'undefined') return 'http://localhost:5000/api';
 
@@ -18,14 +32,13 @@ export function getApiBase() {
 
   const { protocol, hostname, port } = window.location;
 
-  // 2. Running on HTTPS or standard ports (80 / 443) -> use relative '/api'
-  // This is vital to prevent modern browser Mixed-Content blocking
-  if (protocol === 'https:' || port === '' || port === '80' || port === '443') {
+  // 2. Vite Development Server (ports 5173, 5174, 3000) -> use Vite proxy '/api'
+  if (port === '5173' || port === '5174' || port === '3000') {
     return '/api';
   }
 
-  // 3. Vite Development Server (ports 5173, 5174, etc.) -> use proxy '/api'
-  if (port === '5173' || port === '5174' || port === '3000') {
+  // 3. Running on HTTPS or standard ports (80 / 443) -> use relative '/api'
+  if (protocol === 'https:' || port === '' || port === '80' || port === '443') {
     return '/api';
   }
 
@@ -74,6 +87,8 @@ export async function apiPost(endpoint, body = {}, options = {}) {
 
 export default {
   getApiBase,
+  hasRemoteBackend,
+  isStaticFirebaseHost,
   API_BASE,
   apiFetch,
   apiGet,

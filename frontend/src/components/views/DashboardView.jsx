@@ -105,7 +105,7 @@ export default function DashboardView({
   };
 
   // Computed values from real data
-  const pendingDoses = doses.filter(d => d.status === 'PENDING');
+  const pendingDoses = doses.filter(d => d.status === 'PENDING' || d.status === 'SCHEDULED');
   const takenDoses = doses.filter(d => d.status === 'TAKEN');
   const takenCount = takenDoses.length;
   const adherenceRate = doses.length > 0 ? Math.round((takenCount / doses.length) * 100) : 100;
@@ -161,10 +161,10 @@ export default function DashboardView({
         audio.onerror = () => setPlayingDoseId(null);
         await audio.play();
       } else {
-        // Fallback to browser speech synthesis
-        const text = drugLower.includes('warfarin')
+        // Fallback to browser speech synthesis using localized text if provided
+        const text = res.text || (drugLower.includes('warfarin')
           ? 'Take Warfarin 5 milligrams after dinner. This is a critical blood thinner. Do not skip doses.'
-          : `Take ${dose.drug_name || dose.drugName} ${dose.dosage} ${(dose.timing || '').toLowerCase()}.`;
+          : `Take ${dose.drug_name || dose.drugName} ${dose.dosage} ${(dose.timing || '').toLowerCase()}.`);
         
         if ('speechSynthesis' in window) {
           const msg = new SpeechSynthesisUtterance(text);
@@ -183,7 +183,13 @@ export default function DashboardView({
   };
 
   const getTimeBadge = (scheduledTime) => {
-    const hour = parseInt(scheduledTime?.split('T')[1]?.split(':')[0] || '0');
+    const raw = String(scheduledTime || '');
+    const isPm = /pm/i.test(raw);
+    const isAm = /am/i.test(raw);
+    const timePart = raw.includes('T') ? raw.split('T')[1] : raw;
+    let hour = parseInt(timePart?.split(':')[0] || '8', 10);
+    if (isPm && hour < 12) hour += 12;
+    if (isAm && hour === 12) hour = 0;
     if (hour < 12) return 'Morning Dose';
     if (hour < 17) return 'Afternoon Dose';
     return 'Evening Dose';
@@ -352,8 +358,10 @@ export default function DashboardView({
           {doses.length > 0 ? (
             doses.map((dose, idx) => {
               const isTaken = dose.status === 'TAKEN';
-              const isPending = dose.status === 'PENDING';
+              const isPending = dose.status === 'PENDING' || dose.status === 'SCHEDULED';
               const bottle = getBottleInfo(dose.drug_name || dose.drugName);
+              const rawTime = String(dose.scheduled_time || dose.scheduledTime || '');
+              const formattedTime = rawTime.includes('T') ? rawTime.split('T')[1]?.slice(0, 5) : rawTime;
               
               return (
                 <MedicationCard
@@ -361,7 +369,7 @@ export default function DashboardView({
                   name={dose.drug_name || dose.drugName}
                   generic={dose.dosage}
                   dose={dose.dosage}
-                  timing={`${getTimeBadge(dose.scheduled_time || dose.scheduledTime)} • ${(dose.scheduled_time || dose.scheduledTime || '').split('T')[1]?.slice(0, 5) || ''}`}
+                  timing={`${getTimeBadge(rawTime)}${formattedTime ? ` • ${formattedTime}` : ''}`}
                   frequency={getFoodInstruction(dose.meal_timing || dose.mealTiming)}
                   purpose={dose.criticality === 'HIGH' ? "Critical medication — do not skip" : "Daily maintenance"}
                   isHighPriority={dose.criticality === 'HIGH'}

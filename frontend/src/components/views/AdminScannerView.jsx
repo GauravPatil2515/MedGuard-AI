@@ -10,7 +10,7 @@ import { saveMedicine, getAllMedicines, searchMedicines, seedDemoMedicines, getQ
 import { createMedicineQRData, generateQRCodeDataURL, generatePrintableQRSheet, parseQRData, formatMedicineForDisplay } from '../../lib/qrGenerator';
 import { runFullPipeline } from '../../lib/riskPipeline';
 
-import { API_BASE } from '../../lib/api';
+import { API_BASE, hasRemoteBackend } from '../../lib/api';
 
 export default function AdminScannerView({ 
   onNavigateTab,
@@ -71,17 +71,20 @@ export default function AdminScannerView({
   };
 
   const loadDatabase = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/medicines`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data && Array.isArray(data.medicines) && data.medicines.length > 0) {
-          setMedicineDB(dedupeMeds(data.medicines));
-          return;
+    if (hasRemoteBackend()) {
+      try {
+        const res = await fetch(`${API_BASE}/medicines`);
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          if (data && Array.isArray(data.medicines) && data.medicines.length > 0) {
+            setMedicineDB(dedupeMeds(data.medicines));
+            return;
+          }
         }
+      } catch (e) {
+        console.warn("Backend medicine fetch fallback to IndexedDB:", e);
       }
-    } catch (e) {
-      console.warn("Backend medicine fetch fallback to IndexedDB:", e);
     }
     const meds = await getAllMedicines();
     if (!meds || meds.length === 0) {

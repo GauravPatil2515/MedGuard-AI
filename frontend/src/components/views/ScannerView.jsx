@@ -8,6 +8,7 @@ import PageHeader from '../ui/PageHeader';
 import Section from '../ui/Section';
 import StatusBadge from '../ui/StatusBadge';
 import { parseQRData, formatMedicineForDisplay } from '../../lib/qrGenerator';
+import { recognizePrescriptionImage } from '../../lib/ocrService';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -202,30 +203,48 @@ export default function ScannerView({
     setNewlyTriggeredRisk(null);
 
     try {
-      const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000/api';
-      const formData = new FormData();
-      const blob = await fetch(imageSource).then(r => r.blob());
-      formData.append('image', blob, 'prescription.jpg');
-      
-      const res = await fetch(`${API_BASE}/rx/ocr`, { method: 'POST', body: formData });
-      const data = await res.json();
-      
-      if (data.extracted_drugs && data.extracted_drugs.length > 0) {
-        const primary = data.extracted_drugs[0];
-        setExtractedData({
-          drugName: primary.brand_name || primary.generic_name || 'Medication',
-          dosage: primary.dosage || '1 tablet',
-          frequency: primary.frequency || 'OD',
-          times: primary.times || ['09:00'],
-          condition: primary.condition || 'As prescribed',
-          prescribingDoctor: primary.doctor || 'Dr. Prescriber',
-          sourceOcrConfidence: 0.9,
-          _allDrugs: data.extracted_drugs
+      const ocrResult = await recognizePrescriptionImage(imageSource, (prog) => {
+        if (prog?.status) setOcrProgressText(prog.status);
+      });
+
+      const primary = ocrResult?.detectedDrugs?.[0];
+      const rawText = ocrResult?.text || '';
+
+      if (primary) {
+        setScannedMedicine({
+          name: primary.brand,
+          dosage: primary.standardDosage || '1 tablet',
+          frequency: 'OD (Once Daily)',
+          times: ['09:00'],
+          condition: primary.generic || 'As prescribed',
+          prescribingDoctor: 'OCR Prescription Scan',
+          criticality: /warfarin|cordarone|amiodarone|met-xl/i.test(primary.brand) ? 'HIGH' : 'MEDIUM',
+          meal_timing: 'AFTER_FOOD',
+          _qrData: { generic: primary.generic },
         });
-        setAnalysisResult(data);
+      } else if (rawText) {
+        const scanRes = await api.scanPrescription({ raw_text: rawText, patient_id: patientId });
+        const firstMed = scanRes?.extracted_medications?.[0];
+        if (firstMed) {
+          setScannedMedicine({
+            name: firstMed.raw_name || 'Medication',
+            dosage: firstMed.dosage || '1 tablet',
+            frequency: firstMed.frequency || 'OD (Once Daily)',
+            times: ['09:00'],
+            condition: 'As prescribed',
+            prescribingDoctor: 'Prescription Scan',
+            criticality: firstMed.criticality || 'MEDIUM',
+            meal_timing: 'AFTER_FOOD',
+          });
+        } else {
+          setCameraError('No medication names recognized in photo. Try clearer lighting or Scan QR Code.');
+        }
+      } else {
+        setCameraError('Could not read text from image. Try clearer lighting or Scan QR Code.');
       }
     } catch (err) {
-      console.warn("OCR error:", err);
+      console.warn('OCR error:', err);
+      setCameraError('OCR scan could not process this image. Please try again or use QR scan.');
     } finally {
       setIsProcessing(false);
       setOcrProgressText('');

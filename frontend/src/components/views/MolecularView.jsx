@@ -37,21 +37,54 @@ export default function MolecularView({ onNavigateTab }) {
     return () => { isMounted = false; };
   }, [selectedPairId]);
 
-  // Compute live scores with safe fallbacks
-  const hergRaw = liveAnalysis?.cardiotoxicity?.probability ?? liveAnalysis?.molecular_profiles?.[0]?.herg?.probability ?? 0.6719;
+  // Compute live scores from /api/safety/analyze response shape (drugs[].cardiotox & toxicity_profile) with safe fallbacks
+  const primaryDrug = liveAnalysis?.drugs?.[0];
+  const hergRaw =
+    primaryDrug?.toxicity_profile?.herg?.probability ??
+    primaryDrug?.cardiotox?.probability ??
+    liveAnalysis?.cardiotoxicity?.probability ??
+    0.6719;
   const hergScore = Math.round(hergRaw * 100);
-  const hergLower = Math.max(1, Math.round((liveAnalysis?.cardiotoxicity?.conformal_ci_95?.lower ?? 0.55) * 100));
-  const hergUpper = Math.min(99, Math.round((liveAnalysis?.cardiotoxicity?.conformal_ci_95?.upper ?? 0.79) * 100));
+  const hergLower = Math.max(1, Math.round((
+    primaryDrug?.toxicity_profile?.herg?.confidence_interval?.lower ??
+    primaryDrug?.cardiotox?.conformal_ci_95?.[0] ??
+    liveAnalysis?.cardiotoxicity?.conformal_ci_95?.lower ??
+    0.55
+  ) * 100));
+  const hergUpper = Math.min(99, Math.round((
+    primaryDrug?.toxicity_profile?.herg?.confidence_interval?.upper ??
+    primaryDrug?.cardiotox?.conformal_ci_95?.[1] ??
+    liveAnalysis?.cardiotoxicity?.conformal_ci_95?.upper ??
+    0.79
+  ) * 100));
 
-  const clintoxRaw = liveAnalysis?.molecular_profiles?.[0]?.clintox?.clinical_trial_failure_risk ?? 0.72;
+  const clintoxRaw =
+    primaryDrug?.toxicity_profile?.clintox?.clinical_trial_failure_risk ??
+    liveAnalysis?.molecular_profiles?.[0]?.clintox?.clinical_trial_failure_risk ??
+    0.72;
   const clintoxScore = Math.round(clintoxRaw * 100);
-  const clintoxLower = Math.max(1, Math.round((liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.lower ?? 0.65) * 100));
-  const clintoxUpper = Math.min(99, Math.round((liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.upper ?? 0.81) * 100));
+  const clintoxLower = Math.max(1, Math.round((
+    primaryDrug?.toxicity_profile?.clintox?.bounds?.lower ??
+    liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.lower ??
+    0.65
+  ) * 100));
+  const clintoxUpper = Math.min(99, Math.round((
+    primaryDrug?.toxicity_profile?.clintox?.bounds?.upper ??
+    liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.upper ??
+    0.81
+  ) * 100));
 
-  const bbbpRaw = liveAnalysis?.molecular_profiles?.[0]?.bbbp?.cns_penetration_prob ?? 0.35;
+  const bbbpRaw =
+    primaryDrug?.toxicity_profile?.bbbp?.cns_penetration_prob ??
+    liveAnalysis?.molecular_profiles?.[0]?.bbbp?.cns_penetration_prob ??
+    0.35;
   const bbbpScore = Math.round(bbbpRaw * 100);
 
-  const tox21Mito = liveAnalysis?.molecular_profiles?.[0]?.tox21?.mitochondrial_disruption ?? 0.473;
+  const tox21Pathways = primaryDrug?.toxicity_profile?.tox21?.pathways || {};
+  const tox21Mito =
+    tox21Pathways['SR-MMP (Mitochondrial Membrane Potential)'] ??
+    liveAnalysis?.molecular_profiles?.[0]?.tox21?.mitochondrial_disruption ??
+    0.473;
   const tox21Score = Math.round(tox21Mito * 100);
 
   const modelData = {

@@ -1,9 +1,13 @@
 /**
  * API Service Layer - Backend API calls with JWT authentication
- * Replaces localStorage/patientRecordStore with real backend
+ * Uses remote backend when reachable, and seamlessly falls back to
+ * On-Device Edge Mode when hosted static-only (e.g. Firebase Hosting) or offline.
  */
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000/api';
+import { getApiBase, hasRemoteBackend } from '../lib/api';
+import { handleEdgeFallback } from './edgeFallback';
+
+const API_BASE = getApiBase();
 
 class ApiService {
   constructor() {
@@ -33,6 +37,12 @@ class ApiService {
   }
 
   async request(endpoint, options = {}) {
+    // If static-hosted without a remote backend or running with an on-device edge token,
+    // use local edge services directly without failing on dead localhost/SPA HTML responses.
+    if (!hasRemoteBackend() || (this.accessToken && this.accessToken.startsWith('edge_access_'))) {
+      return handleEdgeFallback(endpoint, options);
+    }
+
     const headers = {
       'Content-Type': 'application/json',
       ...options.headers,
@@ -42,23 +52,35 @@ class ApiService {
       headers['Authorization'] = `Bearer ${this.accessToken}`;
     }
 
-    const response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers,
-    });
+    let response;
+    try {
+      response = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers,
+      });
+    } catch {
+      // Network error (backend server offline or unreachable) -> seamless on-device fallback
+      return handleEdgeFallback(endpoint, options);
+    }
 
     // Handle token expiry
     if (response.status === 401 && this.refreshToken) {
       const refreshed = await this.refreshAccessToken();
       if (refreshed) {
-        // Retry with new token
         headers['Authorization'] = `Bearer ${this.accessToken}`;
-        return fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+        const retryRes = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+        if (retryRes.ok) return retryRes.json();
       } else {
         this.clearTokens();
         window.location.href = '/login';
         throw new Error('Session expired');
       }
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      // SPA hosting rewrite returned HTML instead of API JSON
+      return handleEdgeFallback(endpoint, options);
     }
 
     if (!response.ok) {
@@ -70,6 +92,16 @@ class ApiService {
   }
 
   async refreshAccessToken() {
+    if (!hasRemoteBackend() || (this.refreshToken && this.refreshToken.startsWith('edge_refresh_'))) {
+      try {
+        const data = await handleEdgeFallback('/auth/refresh', { method: 'POST' });
+        this.saveTokens(data.access_token, data.refresh_token);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     try {
       const response = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
@@ -241,8 +273,17 @@ class ApiService {
   async crossRefFda(drugNames) {
     return this.request('/safety/fda/crossref', {
       method: 'POST',
-      body: JSON.stringify({ drugs: drugNames }),
+      body: JSON.stringify({ medications: drugNames }),
     });
+  }
+
+  // ========== Audit Trail ==========
+  async getAuditTrail() {
+    return this.request('/audit/trail');
+  }
+
+  async verifyAuditTrail() {
+    return this.request('/audit/verify');
   }
 
   // ========== Health ==========

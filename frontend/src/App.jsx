@@ -29,8 +29,11 @@ import {
   logDoseStatus, 
   addTreatment
 } from './lib/patientRecordStore';
+import { getApiBase, hasRemoteBackend } from './lib/api';
+import { subscribeToCaregiverAlerts } from './lib/firebase';
+import { api } from './services/api';
 
-const API_BASE = typeof window !== 'undefined' ? `http://${window.location.hostname}:5000/api` : "http://localhost:5000/api";
+const API_BASE = getApiBase();
 
 // Protected Route Component
 function ProtectedRoute({ children, allowedRoles }) {
@@ -159,39 +162,63 @@ function AppContent() {
         setLoadingRecord(false);
       }
       checkHealth();
-      loadBackendPreset('mrs_kulkarni_cardiac');
+      if (hasRemoteBackend()) {
+        loadBackendPreset('mrs_kulkarni_cardiac');
+      }
     }
     init();
   }, []);
 
-  // 2. Server-Sent Events (SSE) Live Telemetry Stream
+  // 2. Live Caregiver Alert Telemetry (SSE when remote backend active + Firebase RTDB + Local Edge Events)
   useEffect(() => {
     let eventSource;
-    try {
-      eventSource = new EventSource(`${API_BASE}/caregiver/stream`);
-      eventSource.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'CRITICAL_MISSED_DOSE_ALERT') {
-            setCaregiverAlert(data);
+    if (hasRemoteBackend()) {
+      try {
+        eventSource = new EventSource(`${API_BASE}/caregiver/stream`);
+        eventSource.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'CRITICAL_MISSED_DOSE_ALERT' || data.type === 'PRESCRIPTION_RISK_ALERT') {
+              setCaregiverAlert(data);
+            }
+          } catch (e) {
+            console.warn("SSE parse error", e);
           }
-        } catch (e) {
-          console.warn("SSE parse error", e);
-        }
-      };
-    } catch (e) {
-      console.warn("SSE connection error", e);
+        };
+        eventSource.onerror = () => {
+          if (eventSource) eventSource.close();
+        };
+      } catch (e) {
+        console.warn("SSE connection error", e);
+      }
     }
+
+    const patientId = user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
+    const unsubscribeFirebase = subscribeToCaregiverAlerts(patientId, (alertData) => {
+      if (alertData && (alertData.type === 'CRITICAL_MISSED_DOSE_ALERT' || alertData.type === 'PRESCRIPTION_RISK_ALERT')) {
+        // Only show recent alerts (last 2 minutes) to avoid re-surfacing stale history on reload
+        if (!alertData.timestamp || Date.now() - alertData.timestamp < 120000) {
+          setCaregiverAlert(alertData);
+        }
+      }
+    });
+
+    const handleLocalAlert = (evt) => {
+      if (evt?.detail) setCaregiverAlert(evt.detail);
+    };
+    window.addEventListener('medguard:caregiver-alert', handleLocalAlert);
+
     return () => {
       if (eventSource) eventSource.close();
+      if (unsubscribeFirebase) unsubscribeFirebase();
+      window.removeEventListener('medguard:caregiver-alert', handleLocalAlert);
     };
-  }, []);
+  }, [user]);
 
   const checkHealth = async () => {
     try {
-      const res = await fetch(`${API_BASE}/health`);
-      if (res.ok) setIsBackendHealthy(true);
-      else setIsBackendHealthy(false);
+      const res = await api.healthCheck();
+      setIsBackendHealthy(res?.status === 'healthy');
     } catch {
       setIsBackendHealthy(false);
     }
@@ -224,15 +251,11 @@ function AppContent() {
 
       const targetDose = (patientRecord.todayDoses || []).find(d => d.id === doseId);
       if (targetDose) {
-        fetch(`${API_BASE}/schedules/dose`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            patient_id: patientRecord.patientId || "patient_mrs_kulkarni_01",
-            drug_name: targetDose.drugName,
-            status: status,
-            criticality: targetDose.criticality || "HIGH"
-          })
+        api.logDose({
+          patient_id: patientRecord.patientId || "patient_mrs_kulkarni_01",
+          drug_name: targetDose.drugName,
+          status: status,
+          criticality: targetDose.criticality || "HIGH"
         }).catch(() => {});
       }
     } catch (err) {
@@ -258,40 +281,39 @@ function AppContent() {
     r => r.status === 'unresolved' && (r.severity === 'Major' || r.severity === 'High Risk')
   ).length;
 
-  // Role Selector Component
+  // Role & Session Control Component
   const RoleSelector = () => {
     if (!isAuthenticated) return null;
     
     return (
       <div style={{
-        display: 'flex', gap: '8px', padding: '6px 10px',
+        display: 'flex', gap: '8px', padding: '4px 10px',
         background: '#f1f5f9', borderRadius: 'var(--radius-full)',
         alignItems: 'center', flexShrink: 0
       }}>
-        <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', color: 'var(--mg-text-muted)', fontWeight: 600 }}>Mode:</span>
+        <span style={{
+          fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase',
+          color: isAdmin ? '#1d4ed8' : 'var(--mg-primary)',
+          padding: '2px 8px', borderRadius: 'var(--radius-full)',
+          background: '#ffffff'
+        }}>
+          {isAdmin ? 'Admin' : 'Patient'}
+        </span>
         <button
-          onClick={() => window.location.href = '/?role=admin'}
-          style={{
-            padding: '6px 16px', borderRadius: 'var(--radius-full)',
-            fontSize: '0.8rem', fontWeight: 700,
-            background: isAdmin ? 'var(--mg-primary)' : 'transparent',
-            color: isAdmin ? '#fff' : 'var(--mg-text-muted)',
-            border: 'none', cursor: 'pointer', transition: 'all 0.2s'
+          onClick={() => {
+            logout();
+            navigate('/login');
           }}
-        >
-          Admin
-        </button>
-        <button
-          onClick={() => window.location.href = '/?role=user'}
           style={{
-            padding: '6px 16px', borderRadius: 'var(--radius-full)',
-            fontSize: '0.8rem', fontWeight: 700,
-            background: !isAdmin ? 'var(--mg-primary)' : 'transparent',
-            color: !isAdmin ? '#fff' : 'var(--mg-text-muted)',
-            border: 'none', cursor: 'pointer', transition: 'all 0.2s'
+            padding: '4px 10px', borderRadius: 'var(--radius-full)',
+            fontSize: '0.74rem', fontWeight: 600,
+            background: 'transparent',
+            color: 'var(--mg-text-muted)',
+            border: 'none', cursor: 'pointer'
           }}
+          title="Sign out or switch account"
         >
-          Patient
+          Sign Out
         </button>
       </div>
     );

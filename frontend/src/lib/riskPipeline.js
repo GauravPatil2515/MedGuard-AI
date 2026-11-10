@@ -6,6 +6,8 @@
 // PASSING SOLELY THE ANONYMOUS DRUG NAME STRING.
 // ============================================================================
 
+import { getApiBase, hasRemoteBackend } from './api';
+
 // Built-in pharmacological verified DDI rules matrix
 export const VERIFIED_DDI_RULES = {
   'warfarin|amiodarone': { risk_label: 'Major', confidence: 0.95, description: 'Amiodarone inhibits CYP2C9 and CYP3A4, causing massive Warfarin accumulation, bleeding risk, and QT prolongation.' },
@@ -179,10 +181,10 @@ export async function lookupSideEffects(drugName) {
  * Run OCR on image input (client-side heuristic or backend proxy if available).
  */
 export async function runLocalOCR(imageInput) {
+  if (!hasRemoteBackend()) return '';
   // If backend is available, we can also query the backend OCR endpoint
   try {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
-    const res = await fetch(`http://${host}:5000/api/rx/ocr`, {
+    const res = await fetch(`${getApiBase()}/rx/ocr`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image_data: imageInput })
