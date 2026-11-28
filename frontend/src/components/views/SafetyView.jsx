@@ -1,21 +1,52 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { CheckCircle2, ShieldCheck, AlertTriangle, Volume2, Phone, ArrowRight } from 'lucide-react';
 import PageHeader from '../ui/PageHeader';
 import Section from '../ui/Section';
 import StatusBadge from '../ui/StatusBadge';
+import Skeleton from '../ui/Skeleton';
+import ErrorState from '../ui/ErrorState';
 
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { hasRemoteBackend } from '../../lib/api';
+import { t } from '../../lib/i18n';
 
-export default function SafetyView({ 
-  patientRecord, 
-  onAcknowledgeRisk, 
-  onNavigateTab, 
+export default function SafetyView({
+  patientRecord,
+  onAcknowledgeRisk,
+  onNavigateTab,
   selectedLang = 'mr',
   onEmergencyCall
 }) {
+  const { user } = useAuth();
+  const patientId = user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
   const [playingRiskId, setPlayingRiskId] = useState(null);
+  const [remoteRisks, setRemoteRisks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
+  const edgeMode = !hasRemoteBackend();
 
-  const riskEvents = patientRecord?.riskEvents || [];
+  const fetchRisks = useCallback(async () => {
+    let failed = false;
+    try {
+      const res = await api.getRiskFlags(patientId).catch(() => { failed = true; return null; });
+      setOffline(failed || Boolean(res && res.source === 'offline_fallback'));
+      setRemoteRisks(res?.flags || []);
+    } catch (err) {
+      console.error('Safety fetch error:', err);
+      setOffline(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [patientId]);
+
+  useEffect(() => {
+    fetchRisks();
+  }, [fetchRisks]);
+
+  // The encrypted on-device record is authoritative when present; the remote
+  // response is only a fallback, and is never presented as live when offline.
+  const riskEvents = patientRecord?.riskEvents || remoteRisks;
   const activeTreatments = (patientRecord?.treatments || []).filter(t => t.status === 'active');
 
   // Plain-language warning messages
@@ -88,11 +119,39 @@ export default function SafetyView({
     }
   };
 
+  if (loading) {
+    return <Skeleton variant="page" count={2} label="Checking medication safety" />;
+  }
+
+  if (offline && !edgeMode) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <PageHeader title={t('warning', selectedLang)} subtitle="Interaction check unavailable" />
+        <ErrorState
+          lang={selectedLang}
+          onRetry={fetchRisks}
+          detail="Interaction flags could not be verified. No safety score is being guessed."
+        />
+      </div>
+    );
+  }
+
+  const offlineNotice = (offline || edgeMode) ? (
+    <div role="status" style={{
+      padding: '10px 14px', borderRadius: 'var(--radius-md)',
+      background: 'var(--mg-warning-soft)', border: '1px solid var(--mg-warning-border)',
+      color: 'var(--mg-warning)', fontSize: '0.82rem', fontWeight: 700,
+    }}>
+      {t('offlineBadge', selectedLang)} — interaction data comes from this device and is not live
+    </div>
+  ) : null;
+
   if (riskEvents.length === 0) {
     return (
       <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         <PageHeader title="Medication Safety" subtitle="All your medications checked for interactions" />
-        
+        {offlineNotice}
+
         <Section title="Safety Check Results">
           <div className="mg-card" style={{ padding: '40px', textAlign: 'center' }}>
             <div style={{
@@ -104,10 +163,12 @@ export default function SafetyView({
               <ShieldCheck size={40} />
             </div>
             <h3 style={{ margin: '0 0 10px 0', fontSize: '1.3rem', color: 'var(--mg-text-main)' }}>
-              All Clear — No Safety Concerns
+              {offline || edgeMode ? 'No Flags Available On Device' : 'All Clear — No Safety Concerns'}
             </h3>
             <p style={{ color: 'var(--mg-text-muted)', marginBottom: '20px', fontSize: '1rem', maxWidth: '400px', marginLeft: 'auto', marginRight: 'auto' }}>
-              Your {activeTreatments.length} medications have been checked. No harmful combinations were found.
+              {offline || edgeMode
+                ? 'No stored interaction flags were found for these medications. This is not a live safety check.'
+                : `Your ${activeTreatments.length} medications have been checked. No harmful combinations were found.`}
             </p>
             <button
               onClick={() => onNavigateTab && onNavigateTab('home')}
@@ -130,6 +191,7 @@ export default function SafetyView({
         title="Safety Warnings"
         subtitle={`${riskEvents.length} medication combination${riskEvents.length > 1 ? 's' : ''} need your attention`}
       />
+      {offlineNotice}
 
       {/* Safety Warnings List - Plain Language */}
       <Section title="⚠️ Important Safety Alerts" subtitle="Read carefully and follow the recommended actions">

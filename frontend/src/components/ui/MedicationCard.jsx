@@ -15,6 +15,8 @@ export default function MedicationCard({
   isTaken = false,
   onTake,
   onPlayAudio,
+  speakInstructions = null,
+  voiceConfirmation = null,
   bottleCount,
   totalPills,
   onSelect
@@ -181,8 +183,11 @@ export default function MedicationCard({
 
       {/* Action Buttons Row with Tactile Micro-Interactions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '2px' }}>
-        {/* Vernacular Audio TTS Button */}
-        {onPlayAudio && (
+        {/* Voice-first instructions (Web Speech API, with graceful fallback) */}
+        {speakInstructions}
+
+        {/* Vernacular Audio TTS Button (legacy backend audio, when supplied) */}
+        {!speakInstructions && onPlayAudio && (
           <motion.button
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.95 }}
@@ -264,6 +269,11 @@ export default function MedicationCard({
             <Clock size={20} />
             <span>Scheduled for Later</span>
           </div>
+        )}
+
+        {/* Spoken "taken" confirmation with an always-visible manual fallback */}
+        {voiceConfirmation && (
+          <div style={{ width: '100%', paddingTop: '4px' }}>{voiceConfirmation}</div>
         )}
       </div>
     </motion.div>

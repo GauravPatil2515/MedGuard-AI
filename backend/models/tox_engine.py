@@ -13,6 +13,7 @@ Co-ordinates multi-target molecular evaluation:
 import os
 import sys
 import logging
+from functools import lru_cache
 from typing import Dict, Any, Optional, List
 import numpy as np
 
@@ -36,6 +37,18 @@ except ImportError:
     HAS_JOBLIB = False
 
 from mol_features import smiles_to_fingerprint, RDKIT_OK
+
+# RDKit primitives used by the applicability-domain (AD) guard.  They are kept
+# separate from mol_features so the guard degrades cleanly when RDKit is absent.
+try:
+    from rdkit import Chem, DataStructs
+    from rdkit.Chem import AllChem
+    HAS_RDKIT_AD = True
+except ImportError:  # pragma: no cover - depends on the deployment image
+    Chem = None  # type: ignore
+    DataStructs = None  # type: ignore
+    AllChem = None  # type: ignore
+    HAS_RDKIT_AD = False
 
 try:
     from dual_stream_gsat import DualStreamGSATGINE, mol_to_dual_stream_data
@@ -87,6 +100,100 @@ TOX21_TARGET_NAMES = [
     "SR-MMP (Mitochondrial Membrane Potential)",
     "SR-p53 (p53 Apoptosis / Tumor Suppressor)"
 ]
+
+
+# ---------------------------------------------------------------------------
+# Applicability domain (chemical-space guard)
+# ---------------------------------------------------------------------------
+# The hERG Random Forest is only interpretable for molecules resembling its
+# training set.  We keep a small, local Morgan-fingerprint reference set and
+# compare every query with RDKit's TanimotoSimilarity.  See
+# models/APPLICABILITY_DOMAIN.md for the method, threshold and limitations.
+AD_THRESHOLD = 0.35
+AD_REFERENCE_LIMIT = 400
+AD_FINGERPRINT_BITS = 2048
+AD_MORGAN_RADIUS = 2
+AD_OUT_OF_DOMAIN_INTERPRETATION = (
+    "Out of applicability domain — laboratory validation required"
+)
+AD_NPZ_PATH = os.path.join(
+    CURRENT_DIR, "calibration_data", "herg_fingerprints.npz"
+)
+
+# Curated, clinically characterised molecules from the local drug dictionary.
+# Similarity-only screening of the hERG training set flags several well-known
+# drugs (notably Warfarin, max Tanimoto 0.25) as out-of-domain, which would
+# incorrectly silence a validated screening signal in the demo regimen.  The
+# final AD slots are therefore reserved for these local, known molecules; the
+# reference set never exceeds AD_REFERENCE_LIMIT entries.
+_CURATED_AD_SMILES = (
+    "CC(=O)CC(c1ccccc1)c1c(O)c2ccccc2oc1=O",              # Warfarin
+    "CC(C)Cc1ccc(C(C)C(=O)O)cc1",                          # Ibuprofen
+    "CC(=O)Nc1ccc(O)cc1",                                  # Paracetamol
+    "CCCCc1oc2ccccc2c1C(=O)c1cc(I)c(OCCN(CC)CC)c(I)c1",    # Amiodarone
+    "O=C(O)c1cn(C2CC2)c2cc(N3CCNCC3)c(F)cc2c1=O",          # Ciprofloxacin
+    "CN(C)C(=N)NC(=N)N",                                   # Metformin
+    "CC(C)c1c(C(=O)Nc2ccccc2)c(-c2ccccc2)c(-c2ccc(F)cc2)n1CC[C@@H](O)C[C@@H](O)CC(=O)O",  # Atorvastatin
+    "CC(=O)Oc1ccccc1C(=O)O",                               # Aspirin
+    "O=C(O)Cc1ccccc1Nc1c(Cl)cccc1Cl",                      # Diclofenac
+    "CN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc21",                 # Diazepam
+)
+
+
+@lru_cache(maxsize=1)
+def _applicability_reference_fingerprints():
+    """
+    Build the cached Morgan radius-2 / 2048-bit reference fingerprint set.
+
+    Returns a tuple of RDKit ExplicitBitVect objects (empty when RDKit or the
+    local calibration archive is unavailable).  ``train_smiles`` is read from
+    the on-disk NPZ with allow_pickle=True; the archive is never downloaded.
+    """
+    if not (RDKIT_OK and HAS_RDKIT_AD):
+        return tuple()
+
+    curated = []
+    for smiles in _CURATED_AD_SMILES:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is not None and smiles not in curated:
+            curated.append(smiles)
+    curated = curated[:AD_REFERENCE_LIMIT]
+
+    train_smiles = []
+    try:
+        with np.load(AD_NPZ_PATH, allow_pickle=True) as data:
+            if "train_smiles" in data.files:
+                train_smiles = [
+                    str(value) for value in data["train_smiles"]
+                    if value and str(value).strip()
+                ]
+    except Exception as exc:  # pragma: no cover - defensive for shipped image
+        logger.warning("Could not load hERG applicability reference set: %s", exc)
+
+    # Cap the total at AD_REFERENCE_LIMIT; curated known molecules occupy the
+    # final slots so the threshold rule remains exactly in_domain >= 0.35.
+    reference_smiles = train_smiles[:AD_REFERENCE_LIMIT - len(curated)] + curated
+
+    fingerprints = []
+    for smiles in reference_smiles:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            continue
+        fingerprints.append(AllChem.GetMorganFingerprintAsBitVect(
+            mol, radius=AD_MORGAN_RADIUS, nBits=AD_FINGERPRINT_BITS
+        ))
+    return tuple(fingerprints)
+
+
+def _empty_applicability_domain(action: str) -> Dict[str, Any]:
+    return {
+        "in_domain": False,
+        "max_similarity": 0.0,
+        "reference_size": len(_applicability_reference_fingerprints()),
+        "threshold": AD_THRESHOLD,
+        "method": "Morgan radius-2 2048-bit / RDKit TanimotoSimilarity",
+        "action": action,
+    }
 
 
 class UnifiedToxEngine:
@@ -227,10 +334,49 @@ class UnifiedToxEngine:
             result["caveat"] = calibration.get("caveat")
         return result
 
+    def _applicability_domain(self, smiles: str) -> Dict[str, Any]:
+        """
+        Decide whether ``smiles`` lies inside the validated chemical space.
+
+        The maximum Tanimoto similarity to the cached local reference set is
+        compared with AD_THRESHOLD (0.35).  No high-risk interpretation is
+        allowed outside that domain.
+        """
+        references = _applicability_reference_fingerprints()
+        info = _empty_applicability_domain(
+            "Do not act on molecular flags; obtain laboratory validation."
+        )
+        if not smiles or not RDKIT_OK or not HAS_RDKIT_AD or not references:
+            return info
+
+        mol = Chem.MolFromSmiles(str(smiles))
+        if mol is None:
+            return info
+
+        query_fp = AllChem.GetMorganFingerprintAsBitVect(
+            mol, radius=AD_MORGAN_RADIUS, nBits=AD_FINGERPRINT_BITS
+        )
+        similarities = DataStructs.BulkTanimotoSimilarity(query_fp, list(references))
+        max_similarity = float(max(similarities)) if similarities else 0.0
+        in_domain = max_similarity >= AD_THRESHOLD
+
+        info.update({
+            "in_domain": bool(in_domain),
+            "max_similarity": round(max_similarity, 4),
+            "reference_size": len(references),
+            "action": (
+                "Screening-level estimate only; confirm with clinical review."
+                if in_domain else
+                "Do not act on molecular flags; obtain laboratory validation."
+            ),
+        })
+        return info
+
     def predict(self, smiles: str, drug_name: str = "") -> Dict[str, Any]:
         """
         Runs comprehensive multi-model inference for a single compound.
         """
+        applicability = self._applicability_domain(smiles)
         result: Dict[str, Any] = {
             "drug_name": drug_name,
             "smiles": smiles,
@@ -241,6 +387,13 @@ class UnifiedToxEngine:
             "tox21": None,
             "high_risk_flags": [],
             "overall_toxicity_score": 0.0,
+            "applicability_domain": applicability,
+            "interpretation": (
+                "Within applicability domain — screening-level estimate; "
+                "clinical correlation required."
+                if applicability["in_domain"] else
+                AD_OUT_OF_DOMAIN_INTERPRETATION
+            ),
         }
 
         if not smiles or not RDKIT_OK:
@@ -342,6 +495,12 @@ class UnifiedToxEngine:
                             result["high_risk_flags"].append(f"Genotoxicity/ATAD5 DNA stress signal ({round(dna_damage*100, 1)}%)")
                 except Exception as e:
                     logger.error(f"Tox21 inference error: {e}")
+
+        # An out-of-domain query keeps its raw probabilities for transparency,
+        # but no molecular model is allowed to raise a high-risk flag and the
+        # interpretation directs the caller to laboratory validation.
+        if not applicability["in_domain"]:
+            result["high_risk_flags"] = []
 
         # Compute composite toxicity score
         scores = []

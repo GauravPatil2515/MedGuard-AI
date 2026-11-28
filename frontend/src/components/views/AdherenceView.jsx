@@ -5,8 +5,19 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { hasRemoteBackend } from '../../lib/api';
+import { t } from '../../lib/i18n';
+import Skeleton from '../ui/Skeleton';
+import ErrorState from '../ui/ErrorState';
 
-export default function AdherenceView({ onNavigateTab }) {
+const DEMO_DOSES = [
+  { id: 1, schedule_id: 'demo-1', time: '08:00 AM', drug: 'Metformin 500mg', meal: 'With breakfast', taken: true },
+  { id: 2, schedule_id: 'demo-2', time: '08:00 AM', drug: 'Aspirin 75mg', meal: 'After breakfast', taken: true },
+  { id: 3, schedule_id: 'demo-3', time: '08:00 PM', drug: 'Warfarin 5mg', meal: 'After dinner', taken: false, highPriority: true },
+  { id: 4, schedule_id: 'demo-4', time: '10:00 PM', drug: 'Atorvastatin 40mg', meal: 'Bedtime', taken: false },
+];
+
+export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
   const { user } = useAuth();
   const patientId = user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
 
@@ -15,13 +26,19 @@ export default function AdherenceView({ onNavigateTab }) {
   const [adherenceData, setAdherenceData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const edgeMode = !hasRemoteBackend();
 
   const fetchAdherence = useCallback(async () => {
+    let failed = false;
     try {
       const [todayDoses, adherence] = await Promise.all([
-        api.getTodaysSchedule(patientId).catch(() => []),
-        api.getAdherence(patientId, 30).catch(() => null)
+        api.getTodaysSchedule(patientId).catch(() => { failed = true; return []; }),
+        api.getAdherence(patientId, 30).catch(() => { failed = true; return null; })
       ]);
+
+      const isOffline = failed || (adherence && adherence.source === 'offline_fallback');
+      setOffline(Boolean(isOffline));
 
       if (todayDoses && todayDoses.length > 0) {
         setDoses(todayDoses.map((d, idx) => ({
@@ -33,24 +50,22 @@ export default function AdherenceView({ onNavigateTab }) {
           taken: d.status === 'TAKEN',
           highPriority: (d.criticality || '').toUpperCase() === 'HIGH' || (d.criticality || '').toUpperCase() === 'CRITICAL'
         })));
+      } else if (isOffline && edgeMode) {
+        // Demo regimen is only acceptable when edge / demo mode is explicit.
+        setDoses(DEMO_DOSES);
       } else {
-        // Fallback default regimen if DB has not populated yet
-        setDoses([
-          { id: 1, schedule_id: "demo-1", time: "08:00 AM", drug: "Metformin 500mg", meal: "With breakfast", taken: true },
-          { id: 2, schedule_id: "demo-2", time: "08:00 AM", drug: "Aspirin 75mg", meal: "After breakfast", taken: true },
-          { id: 3, schedule_id: "demo-3", time: "08:00 PM", drug: "Warfarin 5mg", meal: "After dinner", taken: false, highPriority: true },
-          { id: 4, schedule_id: "demo-4", time: "10:00 PM", drug: "Atorvastatin 40mg", meal: "Bedtime", taken: false }
-        ]);
+        setDoses([]);
       }
 
       setAdherenceData(adherence);
     } catch (err) {
       console.error('Failed to load adherence data:', err);
+      setOffline(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [patientId]);
+  }, [patientId, edgeMode]);
 
   useEffect(() => {
     fetchAdherence();
@@ -97,9 +112,38 @@ export default function AdherenceView({ onNavigateTab }) {
     });
   }, [adherenceData]);
 
+  if (loading) {
+    return <Skeleton variant="page" count={2} label="Loading adherence data" />;
+  }
+
+  if (offline && !edgeMode) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <h1 className="font-serif" style={{ margin: 0, fontSize: '1.8rem', color: 'var(--mg-text-main)' }}>
+          Medication Adherence & Daily Regimen Hub
+        </h1>
+        <ErrorState
+          lang={selectedLang}
+          onRetry={fetchAdherence}
+          detail="Dose history and the 30-day index could not be verified."
+        />
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
-      
+
+      {(edgeMode || offline) && (
+        <div role="status" style={{
+          alignSelf: 'flex-start', padding: '6px 12px', borderRadius: 'var(--radius-full)',
+          background: 'var(--mg-warning-soft)', color: 'var(--mg-warning)',
+          border: '1px solid var(--mg-warning-border)', fontSize: '0.74rem', fontWeight: 800,
+        }}>
+          {t('offlineBadge', selectedLang)} — on-device data
+        </div>
+      )}
+
       {/* Title */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
@@ -228,15 +272,21 @@ export default function AdherenceView({ onNavigateTab }) {
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Weekly Streak</div>
                   <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
-                    {adherenceData?.streak_days || 7} Days
+                    {adherenceData?.streak_days ?? 0} Days
                   </div>
-                  <div style={{ fontSize: '0.68rem', color: '#15803d', fontWeight: 600 }}>Zero critical misses</div>
+                  <div style={{ fontSize: '0.68rem', color: '#15803d', fontWeight: 600 }}>
+                    {adherenceData?.streak_days != null ? 'Tracked from dose history' : 'Streak data unavailable'}
+                  </div>
                 </div>
 
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Caregiver Sync</div>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>Active</div>
-                  <div style={{ fontSize: '0.68rem', color: '#2563eb', fontWeight: 600 }}>SSE Stream Connected</div>
+                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
+                    {offline || edgeMode ? 'Unavailable' : 'Active'}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: offline || edgeMode ? '#b45309' : '#2563eb', fontWeight: 600 }}>
+                    {offline || edgeMode ? 'No live telemetry in this mode' : 'SSE Stream Connected'}
+                  </div>
                 </div>
               </div>
 

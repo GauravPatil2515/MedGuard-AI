@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Pill, QrCode, Users, Sparkles, Grid, X, Calendar, Dna, Activity, FileText, Shield } from 'lucide-react';
+import { t } from '../../lib/i18n';
 
-export default function BottomNav({ activeTab, onSelectTab, onOpenAuditLedger }) {
+export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'mr', onOpenAuditLedger }) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const mainItems = [
-    { id: 'home', label: "Pills", icon: Pill },
-    { id: 'copilot', label: 'Copilot', icon: Sparkles },
-    { id: 'scanner', label: 'Scan', icon: QrCode, isCenter: true },
-    { id: 'caregiver', label: 'Family', icon: Users },
-    { id: 'more', label: 'More', icon: Grid, isMore: true }
+    { id: 'home', label: t('homeShort', selectedLang), icon: Pill },
+    { id: 'copilot', label: t('copilot', selectedLang), icon: Sparkles },
+    { id: 'scanner', label: t('scanShort', selectedLang), icon: QrCode, isCenter: true },
+    { id: 'caregiver', label: t('caregiverShort', selectedLang), icon: Users },
+    { id: 'more', label: t('more', selectedLang), icon: Grid, isMore: true }
   ];
 
   const moreItems = [
@@ -198,8 +199,8 @@ export default function BottomNav({ activeTab, onSelectTab, onOpenAuditLedger })
                     border: '3px solid #ffffff',
                     cursor: 'pointer'
                   }}
-                  title="Scan Bottle"
-                  aria-label="Scan Bottle"
+                  title={t('scan', selectedLang)}
+                  aria-label={t('scan', selectedLang)}
                 >
                   <Icon size={24} />
                 </motion.button>

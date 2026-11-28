@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Info, Maximize2, ChevronDown, ChevronUp, ArrowRight, ShieldCheck, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../../services/api';
+import { hasRemoteBackend } from '../../lib/api';
+import { t } from '../../lib/i18n';
+import Skeleton from '../ui/Skeleton';
+import ErrorState from '../ui/ErrorState';
+
+// Demo values are used ONLY in explicitly enabled edge / demo mode.
+const DEMO_VALUES = {
+  herg: 0.6719, hergLower: 0.55, hergUpper: 0.79,
+  clintox: 0.72, clintoxLower: 0.65, clintoxUpper: 0.81,
+  bbbp: 0.35, tox21: 0.473,
+};
 
 const PRESET_DRUG_PAIRS = [
   { id: 'warfarin_amiodarone', label: 'Warfarin + Amiodarone (Cardiotoxic)', drugs: ['Warfarin', 'Amiodarone'] },
@@ -13,8 +24,11 @@ export default function MolecularView({ onNavigateTab }) {
   const [activeModel, setActiveModel] = useState('herg');
   const [showMeaning, setShowMeaning] = useState(false);
   const [selectedPairId, setSelectedPairId] = useState('warfarin_amiodarone');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [liveAnalysis, setLiveAnalysis] = useState(null);
+  const [fetchFailed, setFetchFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  const edgeMode = !hasRemoteBackend();
 
   const selectedPair = PRESET_DRUG_PAIRS.find(p => p.id === selectedPairId) || PRESET_DRUG_PAIRS[0];
 
@@ -26,65 +40,114 @@ export default function MolecularView({ onNavigateTab }) {
       .then(res => {
         if (isMounted) {
           setLiveAnalysis(res);
+          setFetchFailed(false);
           setLoading(false);
         }
       })
       .catch(err => {
         console.error('Failed to fetch live molecular analysis:', err);
-        if (isMounted) setLoading(false);
+        if (isMounted) {
+          setFetchFailed(true);
+          setLoading(false);
+        }
       });
 
     return () => { isMounted = false; };
-  }, [selectedPairId]);
+  }, [selectedPairId, retryKey]);
 
-  // Compute live scores from /api/safety/analyze response shape (drugs[].cardiotox & toxicity_profile) with safe fallbacks
-  const primaryDrug = liveAnalysis?.drugs?.[0];
+  const offline = Boolean(fetchFailed || liveAnalysis?.source === 'offline_fallback');
+  const useDemo = Boolean(offline && edgeMode);
+  const analysis = useDemo ? null : liveAnalysis;
+  const primaryDrug = analysis?.drugs?.[0];
+  const hasLiveScores = Boolean(
+    primaryDrug?.toxicity_profile?.herg?.probability ??
+    primaryDrug?.cardiotox?.probability ??
+    analysis?.cardiotoxicity?.probability
+  );
+
+  if (loading) {
+    return <Skeleton variant="chart" label="Loading molecular risk analysis" />;
+  }
+
+  if (offline && !edgeMode) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <ErrorState
+          lang="en"
+          onRetry={() => setRetryKey((k) => k + 1)}
+          detail="Molecular model scores could not be verified. No fallback numbers are being presented as live results."
+        />
+      </div>
+    );
+  }
+
+  if (!useDemo && !hasLiveScores) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <ErrorState
+          lang="en"
+          title="Data unavailable — model scores missing"
+          detail="The analysis response did not contain model probabilities. Nothing has been substituted."
+          onRetry={() => setRetryKey((k) => k + 1)}
+        />
+      </div>
+    );
+  }
+
+  // Live mode uses neutral 0 for any unexpected missing field; demo numbers
+  // are only reachable when edge / demo mode was explicitly enabled.
+  const D = useDemo ? DEMO_VALUES : {
+    herg: 0, hergLower: 0, hergUpper: 0,
+    clintox: 0, clintoxLower: 0, clintoxUpper: 0,
+    bbbp: 0, tox21: 0,
+  };
+
   const hergRaw =
     primaryDrug?.toxicity_profile?.herg?.probability ??
     primaryDrug?.cardiotox?.probability ??
-    liveAnalysis?.cardiotoxicity?.probability ??
-    0.6719;
+    analysis?.cardiotoxicity?.probability ??
+    D.herg;
   const hergScore = Math.round(hergRaw * 100);
-  const hergLower = Math.max(1, Math.round((
+  const hergLower = Math.max(0, Math.round((
     primaryDrug?.toxicity_profile?.herg?.confidence_interval?.lower ??
     primaryDrug?.cardiotox?.conformal_ci_95?.[0] ??
-    liveAnalysis?.cardiotoxicity?.conformal_ci_95?.lower ??
-    0.55
+    analysis?.cardiotoxicity?.conformal_ci_95?.lower ??
+    D.hergLower
   ) * 100));
-  const hergUpper = Math.min(99, Math.round((
+  const hergUpper = Math.min(100, Math.round((
     primaryDrug?.toxicity_profile?.herg?.confidence_interval?.upper ??
     primaryDrug?.cardiotox?.conformal_ci_95?.[1] ??
-    liveAnalysis?.cardiotoxicity?.conformal_ci_95?.upper ??
-    0.79
+    analysis?.cardiotoxicity?.conformal_ci_95?.upper ??
+    D.hergUpper
   ) * 100));
 
   const clintoxRaw =
     primaryDrug?.toxicity_profile?.clintox?.clinical_trial_failure_risk ??
-    liveAnalysis?.molecular_profiles?.[0]?.clintox?.clinical_trial_failure_risk ??
-    0.72;
+    analysis?.molecular_profiles?.[0]?.clintox?.clinical_trial_failure_risk ??
+    D.clintox;
   const clintoxScore = Math.round(clintoxRaw * 100);
-  const clintoxLower = Math.max(1, Math.round((
+  const clintoxLower = Math.max(0, Math.round((
     primaryDrug?.toxicity_profile?.clintox?.bounds?.lower ??
-    liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.lower ??
-    0.65
+    analysis?.molecular_profiles?.[0]?.clintox?.bounds?.lower ??
+    D.clintoxLower
   ) * 100));
-  const clintoxUpper = Math.min(99, Math.round((
+  const clintoxUpper = Math.min(100, Math.round((
     primaryDrug?.toxicity_profile?.clintox?.bounds?.upper ??
-    liveAnalysis?.molecular_profiles?.[0]?.clintox?.bounds?.upper ??
-    0.81
+    analysis?.molecular_profiles?.[0]?.clintox?.bounds?.upper ??
+    D.clintoxUpper
   ) * 100));
 
   const bbbpRaw =
     primaryDrug?.toxicity_profile?.bbbp?.cns_penetration_prob ??
-    liveAnalysis?.molecular_profiles?.[0]?.bbbp?.cns_penetration_prob ??
-    0.35;
+    analysis?.molecular_profiles?.[0]?.bbbp?.cns_penetration_prob ??
+    D.bbbp;
   const bbbpScore = Math.round(bbbpRaw * 100);
 
   const tox21Pathways = primaryDrug?.toxicity_profile?.tox21?.pathways || {};
   const tox21Mito =
     tox21Pathways['SR-MMP (Mitochondrial Membrane Potential)'] ??
-    liveAnalysis?.molecular_profiles?.[0]?.tox21?.mitochondrial_disruption ??
-    0.473;
+    analysis?.molecular_profiles?.[0]?.tox21?.mitochondrial_disruption ??
+    D.tox21;
   const tox21Score = Math.round(tox21Mito * 100);
 
   const modelData = {
@@ -145,9 +208,8 @@ export default function MolecularView({ onNavigateTab }) {
   };
 
   const current = modelData[activeModel];
-  const isOfflineFallback = liveAnalysis?.source === 'offline_fallback';
-  const provenanceLabel = isOfflineFallback
-    ? 'Offline Cached Mode (Rule-Based Fallback)'
+  const provenanceLabel = offline
+    ? 'Offline Cached Mode (Rule-Based Demo Fallback)'
     : 'Live Neural Forward Pass Verified';
 
   return (
@@ -171,6 +233,16 @@ export default function MolecularView({ onNavigateTab }) {
           <span>Back to DDI Safety</span>
         </button>
       </div>
+
+      {offline && (
+        <div role="status" style={{
+          padding: '10px 14px', borderRadius: 'var(--radius-md)',
+          background: 'var(--mg-warning-soft)', border: '1px solid var(--mg-warning-border)',
+          color: 'var(--mg-warning)', fontSize: '0.82rem', fontWeight: 700,
+        }}>
+          {t('offlineBadge', 'en')} — rule-based sample scores, not verified model output
+        </div>
+      )}
 
       {/* Drug Selection Selector */}
       <div className="mg-card" style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>

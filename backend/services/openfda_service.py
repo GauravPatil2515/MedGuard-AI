@@ -114,21 +114,48 @@ def get_fda_interactions_label(drug_name: str) -> List[str]:
     return []
 
 
+# FAERS data are spontaneous, voluntarily submitted reports. They are useful
+# for signal detection only: counts are not incidence rates, under-reporting
+# and duplicate reports are common, and no causal conclusion can be drawn.
+OPENFDA_INTERPRETATION = (
+    "Spontaneous adverse-event reports (FAERS); signals only, "
+    "not incidence or causality"
+)
+
+
 def cross_reference_drugs(drug_names: List[str]) -> Dict[str, Any]:
     """
     Runs all three OpenFDA cross-references for a list of drug names.
-    Returns a combined safety intelligence report.
+    Returns a combined safety intelligence report with explicit FAERS
+    interpretation and per-drug data limitations. Query behaviour is unchanged.
     """
-    report = {
+    report: Dict[str, Any] = {
         "openfda_query_count": len(drug_names),
         "recalls": {},
         "top_adverse_events": {},
-        "label_interactions": {}
+        "label_interactions": {},
+        "interpretation": OPENFDA_INTERPRETATION,
+        "data_limitation": {},
+        "per_drug": {},
     }
 
     for name in drug_names:
         # Only use the primary name (before "+" for combination drugs)
         query_name = name.split("+")[0].strip()
+
+        limitation = (
+            f"FAERS reports for '{query_name}' are spontaneous and subject to "
+            "under-reporting, duplicate submission, stimulated reporting and "
+            "missing exposure denominators. Counts cannot establish incidence, "
+            "comparative risk or causality; absence of a signal is not evidence "
+            "of absence of harm. Label text may be outdated or incomplete."
+        )
+        report["data_limitation"][name] = limitation
+        report["per_drug"][name] = {
+            "query_name": query_name,
+            "interpretation": OPENFDA_INTERPRETATION,
+            "data_limitation": limitation,
+        }
 
         adverse = get_fda_adverse_events(query_name, limit=5)
         recalls = get_fda_recalls(query_name)
@@ -141,6 +168,8 @@ def cross_reference_drugs(drug_names: List[str]) -> Dict[str, Any]:
         if label_ints:
             report["label_interactions"][name] = label_ints
 
+    # Alias retained for callers that use the plural form.
+    report["data_limitations"] = report["data_limitation"]
     report["has_recalls"] = bool(report["recalls"])
     report["has_adverse_events"] = bool(report["top_adverse_events"])
     return report

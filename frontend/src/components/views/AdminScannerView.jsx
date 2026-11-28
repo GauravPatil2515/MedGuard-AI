@@ -14,11 +14,12 @@ import { api } from '../../services/api';
 
 import { hasRemoteBackend } from '../../lib/api';
 
-export default function AdminScannerView({ 
+export default function AdminScannerView({
   onNavigateTab,
   selectedLang = 'mr',
   onAddTreatment,
-  onRefreshRecord
+  onRefreshRecord,
+  patientName = ''
 }) {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState('environment');
@@ -54,6 +55,7 @@ export default function AdminScannerView({
   const [generatedQR, setGeneratedQR] = useState(null);
   const [qrPrintMode, setQrPrintMode] = useState(false);
   const [savedSuccessfully, setSavedSuccessfully] = useState(false);
+  const [printingSigned, setPrintingSigned] = useState(false);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -242,6 +244,91 @@ export default function AdminScannerView({
     printWindow.focus();
     printWindow.print();
     printWindow.close();
+  };
+
+  // Escape any text that came from OCR / a local medicine record before it is
+  // written into a new print document.
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+
+  /**
+   * Fetch a clinically signed bottle QR from the existing signed QR endpoint
+   * and print it as a labelled sticker. A link to ?rx=<id> is included so the
+   * prescription can be opened from the printed label.
+   */
+  const handlePrintSignedLabel = async () => {
+    const medicineId = selectedMedicine?.id || medicineForm.id || medicineForm.name;
+    if (!medicineId) {
+      setScanError('Select or enter a medicine before printing a signed label.');
+      return;
+    }
+
+    setPrintingSigned(true);
+    setScanError(null);
+    try {
+      // POST /medicines/generate-qr returns { qr_code, qr_data } with a
+      // cryptographic signature when the backend is available.
+      const result = await api.generateQR(medicineId);
+      const qrImage = result?.qr_code;
+      if (!qrImage) throw new Error('No QR image returned');
+
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        setScanError('Print window was blocked. Allow pop-ups and try again.');
+        return;
+      }
+
+      const qrData = result?.qr_data || {};
+      const rxId = qrData.id || medicineId;
+      const rxUrl = `${window.location.origin}${window.location.pathname}?rx=${encodeURIComponent(rxId)}`;
+      const medicineLabel = qrData.name || medicineForm.name || 'Prescribed medicine';
+      const patientLabel = patientName || qrData.patient_id || 'Patient record';
+      const isSigned = Boolean(qrData.signature) && result?.source !== 'offline_fallback';
+
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Signed bottle label — ${escapeHtml(medicineLabel)}</title>
+          <style>
+            @page { margin: 16mm; }
+            body { font-family: Arial, sans-serif; text-align: center; color: #0f172a; }
+            .label { border: 2px solid #0d382c; border-radius: 12px; padding: 20px; margin: 12px 0; }
+            h2 { margin: 0 0 8px; color: #0d382c; font-size: 22px; }
+            p { margin: 6px 0; font-size: 15px; }
+            img { width: 220px; height: 220px; margin: 16px 0; }
+            a { color: #15803d; font-weight: bold; font-size: 14px; }
+            .footer { margin-top: 16px; font-size: 11px; color: #64748b; }
+            .warning { color: #b45309; font-size: 12px; }
+          </style>
+        </head>
+        <body>
+          <div class="label">
+            <h2>SAFE CAP⁺ · Signed Bottle Label</h2>
+            <p><strong>${escapeHtml(medicineLabel)} ${escapeHtml(qrData.dosage || medicineForm.dosage || '')}</strong></p>
+            <p>Patient: <strong>${escapeHtml(patientLabel)}</strong></p>
+            <p>Batch: ${escapeHtml(qrData.batch_number || medicineForm.batchNumber || 'N/A')}</p>
+            <img src="${escapeHtml(qrImage)}" alt="Signed QR code for ${escapeHtml(medicineLabel)}" />
+            <p>Scan to verify the prescription and dose schedule</p>
+            <p><a href="${escapeHtml(rxUrl)}">Open prescription (${escapeHtml(rxId)})</a></p>
+            <p class="${isSigned ? '' : 'warning'}">
+              ${isSigned ? 'Clinically signed QR · verified by SAFE CAP⁺' : 'Unsigned label — generated in offline/demo mode, not for clinical use'}
+            </p>
+            <div class="footer">Powered by SAFE CAP⁺ · Child-resistant packaging</div>
+          </div>
+        </body>
+        </html>
+      `);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+    } catch (err) {
+      console.error('Signed label error:', err);
+      setScanError('Could not fetch a signed QR label. Check the connection and try again.');
+    } finally {
+      setPrintingSigned(false);
+    }
   };
 
   const handleScanPrescription = async (imageSource = capturedImage) => {
@@ -695,6 +782,19 @@ export default function AdminScannerView({
                       <span>Print Label</span>
                     </button>
                   </>
+                )}
+
+                {medicineForm.name && (
+                  <button
+                    onClick={handlePrintSignedLabel}
+                    className="btn-primary"
+                    disabled={printingSigned || isProcessing}
+                    style={{ padding: '12px 20px', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px' }}
+                    title="Fetch a signed QR from the backend and print a bottle label"
+                  >
+                    <QrCode size={18} />
+                    <span>{printingSigned ? 'Fetching signed label…' : 'Print signed bottle label'}</span>
+                  </button>
                 )}
               </div>
             </div>

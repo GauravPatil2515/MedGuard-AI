@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 
 // Auth Context
@@ -8,20 +8,23 @@ import { useAuth } from './context/AuthContext';
 import AppHeader from './components/ui/AppHeader';
 import BottomNav from './components/ui/BottomNav';
 import AuditLedgerModal from './components/AuditLedgerModal';
+import Skeleton from './components/ui/Skeleton';
 
-// Views (SAFE CAP+ Complete Clinical Suite)
+// Views used on the primary screens stay eager; secondary / staff-only views
+// are loaded on demand so the dose-taking screen is interactive sooner.
 import DashboardView from './components/views/DashboardView';
-import ScannerView from './components/views/ScannerView';
 import CaregiverView from './components/views/CaregiverView';
 import CopilotView from './components/views/CopilotView';
 import SafetyView from './components/views/SafetyView';
 import AdherenceView from './components/views/AdherenceView';
 import MedicationsView from './components/views/MedicationsView';
-import MolecularView from './components/views/MolecularView';
-import FdaSignalsView from './components/views/FdaSignalsView';
-import LandingView from './components/views/LandingView';
-import AdminScannerView from './components/views/AdminScannerView';
 import LoginPage from './components/LoginPage';
+
+const LandingView = lazy(() => import('./components/views/LandingView'));
+const MolecularView = lazy(() => import('./components/views/MolecularView'));
+const ScannerView = lazy(() => import('./components/views/ScannerView'));
+const FdaSignalsView = lazy(() => import('./components/views/FdaSignalsView'));
+const AdminScannerView = lazy(() => import('./components/views/AdminScannerView'));
 
 // Unified Reactive Store (On-Device + AES-GCM Encrypted)
 import { 
@@ -31,9 +34,10 @@ import {
   removeTreatment,
   updateRiskStatus
 } from './lib/patientRecordStore';
-import { getApiBase, hasRemoteBackend } from './lib/api';
+import { getApiBase, hasRemoteBackend, isDemoMode } from './lib/api';
 import { subscribeToCaregiverAlerts } from './lib/firebase';
 import { api } from './services/api';
+import { t } from './lib/i18n';
 
 const API_BASE = getApiBase();
 
@@ -111,9 +115,14 @@ function PublicRoute({ children }) {
 
 // Main App Component with Auth
 function AppContent() {
-  const { user, isAuthenticated, login, logout, isAdmin } = useAuth();
+  const { user, isAuthenticated, login, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Role separation: caregivers monitor, staff scan/administer, patients take doses.
+  const isCaregiver = user?.role === 'CAREGIVER';
+  const isStaff = user?.role === 'ADMIN' || user?.role === 'CLINICIAN';
+  const demoMode = isDemoMode();
   
   const [activeTab, setActiveTab] = useState('home');
   const [selectedLang, setSelectedLang] = useState('mr');
@@ -139,6 +148,22 @@ function AppContent() {
   // Emergency call handler
   const handleEmergencyCall = () => {
     window.location.href = "tel:+919820011223";
+  };
+
+  const handleSignOut = () => {
+    logout();
+    navigate('/login');
+  };
+
+  // Specific, actionable copy for the two escalation types we subscribe to.
+  const getAlertMessage = (alert) => {
+    if (alert?.type === 'PRESCRIPTION_RISK_ALERT') {
+      return 'High-risk combination flagged — physician review needed';
+    }
+    if (alert?.type === 'CRITICAL_MISSED_DOSE_ALERT') {
+      return `Missed ${alert.drug_name || alert.drug || alert.medicine || 'dose'} — call caregiver now`;
+    }
+    return 'Caregiver alert received';
   };
 
   // Load patient record from local store (for backward compat)
@@ -381,17 +406,14 @@ function AppContent() {
       }}>
         <span style={{
           fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase',
-          color: isAdmin ? '#1d4ed8' : 'var(--mg-primary)',
+          color: isStaff ? '#1d4ed8' : 'var(--mg-primary)',
           padding: '2px 8px', borderRadius: 'var(--radius-full)',
           background: '#ffffff'
         }}>
-          {isAdmin ? 'Admin' : 'Patient'}
+          {isStaff ? (user?.role === 'ADMIN' ? 'Admin' : 'Clinician') : 'Patient'}
         </span>
         <button
-          onClick={() => {
-            logout();
-            navigate('/login');
-          }}
+          onClick={handleSignOut}
           style={{
             padding: '4px 10px', borderRadius: 'var(--radius-full)',
             fontSize: '0.74rem', fontWeight: 600,
@@ -406,6 +428,73 @@ function AppContent() {
       </div>
     );
   };
+
+  // CAREGIVER is a monitoring role: no patient dose-taking UI or bottom dock.
+  if (isCaregiver && isAuthenticated) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--mg-canvas)' }}>
+        <header style={{
+          position: 'sticky', top: 0, zIndex: 100,
+          background: 'var(--mg-card)', borderBottom: '1px solid var(--mg-card-border)'
+        }}>
+          <div style={{
+            maxWidth: '1280px', margin: '0 auto', padding: '0 16px', height: '64px',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{
+                width: '36px', height: '36px', borderRadius: '10px',
+                background: 'var(--mg-primary)', color: '#ffffff',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontWeight: 800, fontSize: '0.8rem'
+              }}>CG</div>
+              <strong style={{ fontSize: '1.1rem', color: 'var(--mg-text-main)' }}>
+                {t('caregiver', selectedLang)}
+              </strong>
+              <span style={{
+                fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em',
+                padding: '3px 8px', borderRadius: 'var(--radius-full)',
+                background: 'var(--mg-accent-soft)', color: 'var(--mg-primary)'
+              }}>CAREGIVER</span>
+              {demoMode && (
+                <span style={{
+                  fontSize: '0.68rem', fontWeight: 800, padding: '3px 8px',
+                  borderRadius: 'var(--radius-full)', background: 'var(--mg-warning-soft)',
+                  color: 'var(--mg-warning)', border: '1px solid var(--mg-warning-border)'
+                }}>{t('demoBadge', selectedLang)}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="btn-ghost"
+              style={{ padding: '8px 16px', fontSize: '0.85rem' }}
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+        <main className="app-shell" style={{ width: '100%', maxWidth: '1280px', margin: '0 auto', padding: '24px 16px' }}>
+          {caregiverAlert && (
+            <div role="alert" className="mg-card" style={{
+              padding: '14px 18px', marginBottom: '20px',
+              background: 'var(--mg-danger-soft)', border: '2px solid var(--mg-danger-border)',
+              color: '#991b1b', fontWeight: 700, display: 'flex',
+              alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap'
+            }}>
+              <span>⚠️ {getAlertMessage(caregiverAlert)}</span>
+              <button type="button" className="btn-ghost" onClick={() => setCaregiverAlert(null)}>Dismiss</button>
+            </div>
+          )}
+          <CaregiverView
+            onNavigateTab={handleNavigateTab}
+            selectedLang={selectedLang}
+            onEmergencyCall={handleEmergencyCall}
+          />
+        </main>
+      </div>
+    );
+  }
 
   if (loadingRecord) {
     return (
@@ -454,11 +543,13 @@ function AppContent() {
         onEmergencyCall={handleEmergencyCall}
         roleSelector={<RoleSelector />}
         onOpenAuditLedger={() => setIsAuditModalOpen(true)}
+        demoMode={demoMode}
       />
 
       {/* Main Content Area */}
       <main className="app-shell">
-        
+        <Suspense fallback={<div style={{ padding: '24px 16px' }}><Skeleton variant="page" count={3} label="Loading view" /></div>}>
+
         {/* Real-time Caregiver Escalation Banner */}
         {caregiverAlert && (
           <div 
@@ -479,12 +570,15 @@ function AppContent() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--mg-danger)' }} className="pulse-dot" />
               <strong style={{ fontSize: '0.95rem', color: '#991b1b' }}>
-                ⚠️ Caregiver Alert: Missed {caregiverAlert.drug_name} dose
+                ⚠️ {getAlertMessage(caregiverAlert)}
               </strong>
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
-                onClick={() => { handleNavigateTab('caregiver'); setCaregiverAlert(null); }}
+                onClick={() => {
+                  handleNavigateTab(caregiverAlert?.type === 'PRESCRIPTION_RISK_ALERT' ? 'safety' : 'caregiver');
+                  setCaregiverAlert(null);
+                }}
                 className="btn-primary"
                 style={{ padding: '8px 16px', fontSize: '0.85rem' }}
               >
@@ -501,8 +595,8 @@ function AppContent() {
           </div>
         )}
 
-        {/* Admin Scanner View - Only visible in Admin mode */}
-        {isAdmin && (
+        {/* Admin Scanner View - ADMIN and CLINICIAN only */}
+        {isStaff && (
           <ProtectedRoute allowedRoles={['ADMIN', 'CLINICIAN']}>
             <AdminScannerView
               onNavigateTab={handleNavigateTab}
@@ -510,12 +604,13 @@ function AppContent() {
               onAddTreatment={handleAddTreatment}
               onRefreshRecord={refreshRecord}
               API_BASE={API_BASE}
+              patientName={patientData.patient_name}
             />
           </ProtectedRoute>
         )}
 
         {/* User Views - General Clinical Suite */}
-        {!isAdmin && (
+        {!isStaff && (
           <ProtectedRoute>
             <Routes>
               <Route path="/" element={<DashboardView
@@ -550,6 +645,7 @@ function AppContent() {
               />} />
               <Route path="/adherence" element={<AdherenceView
                 onNavigateTab={handleNavigateTab}
+                selectedLang={selectedLang}
               />} />
               <Route path="/medications" element={<MedicationsView
                 patientData={patientData}
@@ -572,16 +668,18 @@ function AppContent() {
                 selectedLang={selectedLang}
                 onAddTreatment={handleAddTreatment}
                 API_BASE={API_BASE}
+                patientName={patientData.patient_name}
               />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </ProtectedRoute>
         )}
+        </Suspense>
 
       </main>
 
-      {/* Mobile Bottom Dock Navigation - Only for non-admin users */}
-      {!isAdmin && (
+      {/* Mobile Bottom Dock Navigation - Only for non-staff users */}
+      {!isStaff && (
         <BottomNav
           activeTab={activeTab}
           onSelectTab={handleNavigateTab}

@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Phone, Send, AlertTriangle, CheckCircle2, ShieldCheck, Clock, RefreshCw, Flame, Pill } from 'lucide-react';
 import PageHeader from '../ui/PageHeader';
 import Section from '../ui/Section';
 import StatusBadge from '../ui/StatusBadge';
+import Skeleton from '../ui/Skeleton';
+import ErrorState from '../ui/ErrorState';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { hasRemoteBackend } from '../../lib/api';
+import { t } from '../../lib/i18n';
 
 export default function CaregiverView({ 
   onNavigateTab,
@@ -20,40 +24,54 @@ export default function CaregiverView({
   const [todayDoses, setTodayDoses] = useState([]);
   const [adherenceList, setAdherenceList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
+  const edgeMode = !hasRemoteBackend();
 
-  useEffect(() => {
+  const fetchCaregiverData = useCallback(async () => {
     if (!patientId) {
       setLoading(false);
       return;
     }
+    setLoading(true);
+    let failed = false;
+    try {
+      const [doses, adherence, caregivers] = await Promise.all([
+        api.getTodaysSchedule(patientId).catch(() => { failed = true; return []; }),
+        api.getAdherence(patientId, 30).catch(() => { failed = true; return null; }),
+        api.getCaregivers(patientId).catch(() => { failed = true; return []; }),
+      ]);
 
-    Promise.all([
-      api.getTodaysSchedule(patientId).catch(() => []),
-      api.getAdherence(patientId, 30).catch(() => null),
-      api.getCaregivers(patientId).catch(() => []),
-    ])
-      .then(([doses, adherence, caregivers]) => {
-        setTodayDoses(doses || []);
-        setAdherenceList(adherence ? [{
-          treatmentId: 'overall',
-          drugName: 'All Medications',
-          dosesTaken: adherence.taken,
-          totalScheduled: adherence.total_doses,
-          percentTaken: adherence.adherence_rate,
-          currentStreak: 0,
-        }] : []);
-        if (caregivers && caregivers.length > 0) {
-          setCaregiverInfo({
-            name: caregivers[0].name || 'Primary Caregiver',
-            relation: caregivers[0].relation || 'Family',
-            phone: caregivers[0].phone || '',
-            email: caregivers[0].email || '',
-          });
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      setOffline(failed || [adherence, caregivers].some(
+        (r) => r && r.source === 'offline_fallback'
+      ));
+      setTodayDoses(doses || []);
+      setAdherenceList(adherence ? [{
+        treatmentId: 'overall',
+        drugName: 'All Medications',
+        dosesTaken: adherence.taken,
+        totalScheduled: adherence.total_doses,
+        percentTaken: adherence.adherence_rate,
+        currentStreak: 0,
+      }] : []);
+      if (caregivers && caregivers.length > 0) {
+        setCaregiverInfo({
+          name: caregivers[0].name || 'Primary Caregiver',
+          relation: caregivers[0].relation || 'Family',
+          phone: caregivers[0].phone || '',
+          email: caregivers[0].email || '',
+        });
+      }
+    } catch (err) {
+      console.error('Caregiver fetch error:', err);
+      setOffline(true);
+    } finally {
+      setLoading(false);
+    }
   }, [patientId]);
+
+  useEffect(() => {
+    fetchCaregiverData();
+  }, [fetchCaregiverData]);
 
   const missedDose = todayDoses.find(d => d.status === 'MISSED' && d.criticality === 'HIGH');
   const anyMissedDose = todayDoses.find(d => d.status === 'MISSED');
@@ -92,28 +110,51 @@ export default function CaregiverView({
   };
 
   if (loading) {
+    return <Skeleton variant="page" count={3} label="Loading caregiver data" />;
+  }
+
+  if (offline && !edgeMode) {
     return (
-      <div style={{ 
-        minHeight: '300px', 
-        display: 'flex', 
-        flexDirection: 'column', 
-        alignItems: 'center', 
-        justifyContent: 'center',
-        gap: '16px'
-      }}>
-        <RefreshCw size={40} className="animate-spin" style={{ color: 'var(--mg-primary)' }} />
-        <p style={{ color: 'var(--mg-text-muted)' }}>Loading caregiver data...</p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <PageHeader title={t('caregiver', selectedLang)} subtitle="Monitoring view" />
+        <ErrorState
+          lang={selectedLang}
+          onRetry={fetchCaregiverData}
+          detail="Dose activity and adherence could not be verified right now."
+        />
       </div>
     );
   }
 
   return (
     <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      
+
       <PageHeader
-        title="Family Caregiver"
+        title={t('caregiver', selectedLang)}
         subtitle="Monitor medication adherence and stay connected"
+        action={
+          <button
+            type="button"
+            onClick={fetchCaregiverData}
+            className="btn-secondary"
+            style={{ padding: '8px 14px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            aria-label="Refresh caregiver data"
+          >
+            <RefreshCw size={15} />
+            <span>{t('retry', selectedLang)}</span>
+          </button>
+        }
       />
+
+      {(edgeMode || offline) && (
+        <div style={{
+          padding: '10px 14px', borderRadius: 'var(--radius-md)',
+          background: 'var(--mg-warning-soft)', border: '1px solid var(--mg-warning-border)',
+          color: 'var(--mg-warning)', fontSize: '0.82rem', fontWeight: 700,
+        }} role="status">
+          {t('offlineBadge', selectedLang)} — showing on-device data, not a live feed
+        </div>
+      )}
 
       <div style={{
         display: 'grid',

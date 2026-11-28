@@ -14,7 +14,24 @@ export function isStaticFirebaseHost() {
   return hostname.endsWith('.web.app') || hostname.endsWith('.firebaseapp.com');
 }
 
+/**
+ * Demo mode is explicit: `?demo=1` in the URL or `localStorage.mg_demo_mode = '1'`.
+ * It forces the on-device edge fallback even when a backend is configured, so
+ * the app can be explored safely without touching real patient data.
+ */
+export function isDemoMode() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('demo') === '1';
+    const fromStorage = window.localStorage?.getItem('mg_demo_mode') === '1';
+    return fromUrl || fromStorage;
+  } catch {
+    return false;
+  }
+}
+
 export function hasRemoteBackend() {
+  if (isDemoMode()) return false;
   if (typeof window === 'undefined') return true;
   if (import.meta.env?.VITE_API_BASE) return true;
   // Static Firebase Hosting without VITE_API_BASE has no /api backend proxy
@@ -90,6 +107,7 @@ export async function apiPost(endpoint, body = {}, options = {}) {
 export default {
   getApiBase,
   hasRemoteBackend,
+  isDemoMode,
   isStaticFirebaseHost,
   API_BASE,
   apiFetch,

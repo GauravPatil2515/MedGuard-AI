@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Leaf, Phone, ChevronDown, Sparkles, Calendar, Pill, Dna, Activity, FileText, Shield } from 'lucide-react';
+import { t } from '../../lib/i18n';
 
 export default function AppHeader({
   activeTab,
@@ -11,7 +12,8 @@ export default function AppHeader({
   criticalAlertCount = 0,
   onEmergencyCall,
   roleSelector = null,
-  onOpenAuditLedger
+  onOpenAuditLedger,
+  demoMode = false
 }) {
   const [isSuiteOpen, setIsSuiteOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -37,10 +39,10 @@ export default function AppHeader({
   };
 
   const primaryTabs = [
-    { id: 'home', label: "Today's Pills" },
-    { id: 'scanner', label: "Scan Bottle" },
-    { id: 'caregiver', label: "Family Caregiver" },
-    { id: 'copilot', label: "AI Copilot", icon: Sparkles }
+    { id: 'home', label: t('home', selectedLang) },
+    { id: 'scanner', label: t('scan', selectedLang) },
+    { id: 'caregiver', label: t('caregiver', selectedLang) },
+    { id: 'copilot', label: t('copilot', selectedLang), icon: Sparkles }
   ];
 
   const suiteTabs = [
@@ -56,7 +58,7 @@ export default function AppHeader({
 
   return (
     <header style={{
-      background: 'rgba(255, 255, 255, 0.96)',
+      background: 'var(--mg-glass-bg)',
       backdropFilter: 'blur(12px)',
       WebkitBackdropFilter: 'blur(12px)',
       borderBottom: '1px solid var(--mg-card-border)',
@@ -101,7 +103,7 @@ export default function AppHeader({
             color: 'var(--mg-text-main)',
             whiteSpace: 'nowrap'
           }}>
-            SAFE CAP⁺
+            {t('appTitle', selectedLang)}
           </span>
         </div>
 
@@ -166,7 +168,7 @@ export default function AppHeader({
                   top: 'calc(100% + 8px)',
                   left: 0,
                   width: '280px',
-                  background: '#ffffff',
+                  background: 'var(--mg-card)',
                   borderRadius: '14px',
                   border: '1px solid var(--mg-card-border)',
                   boxShadow: '0 12px 30px rgba(0,0,0,0.12)',
@@ -221,7 +223,23 @@ export default function AppHeader({
 
         {/* Right: Language Selector + Emergency + Patient Status */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          
+
+          {/* Explicit demo-mode badge — never mistaken for live clinical data */}
+          {demoMode && (
+            <span
+              role="status"
+              title="Demo mode: on-device sample data only"
+              style={{
+                padding: '4px 10px', borderRadius: 'var(--radius-full)',
+                fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.05em',
+                color: 'var(--mg-warning)', background: 'var(--mg-warning-soft)',
+                border: '1px solid var(--mg-warning-border)', whiteSpace: 'nowrap'
+              }}
+            >
+              {t('demoBadge', selectedLang)}
+            </span>
+          )}
+
           {/* Vernacular Language Selector */}
           <div style={{
             display: 'flex',

@@ -116,6 +116,32 @@ _SEVERITY_ORDER = {"SAFE": 0, "LOW": 1, "MODERATE": 2, "HIGH": 3, "CRITICAL": 4}
 _RISK_LABEL = {"CRITICAL": "Major", "HIGH": "Moderate",
                "MODERATE": "Moderate", "LOW": "Minor", "SAFE": "None"}
 
+# Honest provenance for every rule.  The repository contains no guideline PDF,
+# study, DOI or verified citation for any of the interactions below, so no
+# specific reference is invented.  ``needs_citation`` is deliberately True on
+# every rule: these are rulebook heuristics that require clinical review.
+RULEBOOK_SOURCE = "MedGuard rulebook v1"
+EVIDENCE_LEVEL = "guideline_review_required"
+
+# Review flags only (not quantified evidence): dose_dependent marks rules whose
+# hazard plausibly changes with dose/duration; patient_dependent marks rules
+# whose relevance depends on organ function, age, INR, genotype or pregnancy.
+_RULE_REVIEW_FLAGS: Dict[Tuple[str, str], Tuple[bool, bool]] = {
+    ("warfarin", "amiodarone"): (True, True),
+    ("warfarin", "combiflam"): (True, True),
+    ("warfarin", "ibuprofen"): (True, True),
+    ("warfarin", "diclofenac"): (False, True),
+    ("amiodarone", "azithromycin"): (False, True),
+    ("amiodarone", "ciprofloxacin"): (False, True),
+    ("amiodarone", "met-xl"): (True, True),
+    ("telma", "combiflam"): (True, True),
+    ("telma", "ibuprofen"): (True, True),
+    ("metformin", "alcohol"): (True, True),
+    ("warfarin", "aspirin"): (True, True),
+    ("metformin", "contrast"): (False, True),
+    ("atorvastatin", "clarithromycin"): (False, False),
+}
+
 
 def _pair_key(a: str, b: str) -> Tuple[str, str]:
     """Symmetric canonical key so (a, b) and (b, a) collapse to one rule."""
@@ -132,11 +158,23 @@ DDI_RULES: Dict[Tuple[str, str], Dict[str, Any]] = {}
 def _add_rule(pair, severity: str, title: str, mechanism: str, action: str,
               confidence: float, source: str) -> None:
     key = _pair_key(*pair)
+    dose_dependent, patient_dependent = _RULE_REVIEW_FLAGS.get(key, (False, False))
     rule = DDI_RULES.get(key)
     if rule is not None:
         rule["confidence"] = max(float(rule.get("confidence", 0.0)), float(confidence))
-        if source not in rule["source"].split("+"):
-            rule["source"] = rule["source"] + "+" + source
+        tags = [
+            tag for tag in rule["source"].split("+")
+            if tag and tag != RULEBOOK_SOURCE
+        ]
+        if source not in tags:
+            tags.append(source)
+        rule["source"] = "+".join(tags + [RULEBOOK_SOURCE])
+        # Merge conservatively: if either input considers the rule
+        # dose/patient dependent, keep the flagged value.
+        rule["dose_dependent"] = bool(rule.get("dose_dependent") or dose_dependent)
+        rule["patient_dependent"] = bool(
+            rule.get("patient_dependent") or patient_dependent
+        )
         return
     DDI_RULES[key] = {
         "drug_a": key[0],
@@ -146,7 +184,11 @@ def _add_rule(pair, severity: str, title: str, mechanism: str, action: str,
         "mechanism": mechanism,
         "action": action,
         "confidence": float(confidence),
-        "source": source,
+        "source": "+".join([source, RULEBOOK_SOURCE]),
+        "evidence_level": EVIDENCE_LEVEL,
+        "dose_dependent": bool(dose_dependent),
+        "patient_dependent": bool(patient_dependent),
+        "needs_citation": True,
     }
 
 
@@ -197,6 +239,11 @@ for (_a, _b), _rule in DDI_RULES.items():
         "risk_label": _risk_label(_rule["severity"]),
         "confidence": _rule["confidence"],
         "description": f"{_rule['title']}: {_rule['mechanism']}",
+        "source": _rule["source"],
+        "evidence_level": _rule["evidence_level"],
+        "dose_dependent": _rule["dose_dependent"],
+        "patient_dependent": _rule["patient_dependent"],
+        "needs_citation": _rule["needs_citation"],
     }
     SYMBOLIC_DDI_MATRIX[(_a, _b)] = _sym
     SYMBOLIC_DDI_MATRIX[(_b, _a)] = _sym
@@ -343,6 +390,10 @@ def _screen_interactions(
                 "action": rule["action"],
                 "confidence": rule["confidence"],
                 "source": rule["source"],
+                "evidence_level": rule["evidence_level"],
+                "dose_dependent": rule["dose_dependent"],
+                "patient_dependent": rule["patient_dependent"],
+                "needs_citation": rule["needs_citation"],
                 "detection": "explicit_rule",
             }
         else:
@@ -365,6 +416,10 @@ def _screen_interactions(
                     "action": "Avoid the combination; use a non-NSAID analgesic under clinical supervision.",
                     "confidence": 0.93,
                     "source": "class_level_anticoagulant_nsaid",
+                    "evidence_level": EVIDENCE_LEVEL,
+                    "dose_dependent": True,
+                    "patient_dependent": True,
+                    "needs_citation": True,
                     "detection": "class_level",
                 }
             # Class-level rule: two QT-prolonging drugs (e.g. azithromycin +
@@ -384,6 +439,10 @@ def _screen_interactions(
                     "action": "Avoid concomitant therapy; if unavoidable, monitor ECG and electrolytes.",
                     "confidence": 0.90,
                     "source": "class_level_qt_prolongation",
+                    "evidence_level": EVIDENCE_LEVEL,
+                    "dose_dependent": False,
+                    "patient_dependent": True,
+                    "needs_citation": True,
                     "detection": "class_level",
                 }
 
@@ -421,12 +480,99 @@ def _paracetamol_ceiling(patient_context: Optional[Dict[str, Any]]) -> float:
     return float(MAX_DAILY_PARACETAMOL_MG)
 
 
+def _otc_drug_records(
+    patient_context: Optional[Dict[str, Any]]
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Turn ``patient_context['otc_medications']`` into normalised records.
+
+    OTC products are screened for duplicate therapy and DDIs in exactly the
+    same way as prescription entries; they are labelled "OTC: <name>" so the
+    source of an alert remains visible. Strings and
+    ``{"name": ..., "strength_mg": ...}`` dicts are both accepted.
+    """
+    context = patient_context or {}
+    entries = context.get("otc_medications") or []
+    if isinstance(entries, (str, dict)):
+        entries = [entries]
+    if not isinstance(entries, (list, tuple)):
+        return [], []
+
+    records: List[Dict[str, Any]] = []
+    names: List[str] = []
+    for item in entries:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("drug") or item.get("generic") or ""
+        else:
+            name = str(item)
+        name = str(name).strip()
+        if not name:
+            continue
+        names.append(name)
+        rec = normalize_drug_name(name)
+        if isinstance(rec, dict):
+            record = dict(rec)
+        else:
+            record = {
+                "generic": name.title(),
+                "smiles": "",
+                "class": "General Medication",
+                "criticality": "MEDIUM",
+                "food_warnings": [],
+            }
+        record["query_name"] = f"OTC: {name}"
+        record["otc"] = True
+        record["ingredients"] = get_ingredients(record)
+        if isinstance(item, dict) and item.get("strength_mg") is not None:
+            for ingredient in record["ingredients"]:
+                if ingredient.get("strength_mg") in (None, 0):
+                    ingredient["strength_mg"] = item.get("strength_mg")
+        record.setdefault("toxicity_profile", None)
+        record.setdefault("cardiotox", {})
+        record.setdefault("ingredient_profiles", [])
+        records.append(record)
+    return records, names
+
+
+def _genotype_warfarin_markers(patient_context: Optional[Dict[str, Any]]) -> List[str]:
+    """Extract CYP2C9 *2/*3 and VKORC1 -1639 AA markers from context."""
+    context = patient_context or {}
+    data = context.get("genotype")
+    if not data:
+        return []
+    if isinstance(data, dict):
+        text = " ; ".join(f"{key} {value}" for key, value in data.items())
+    elif isinstance(data, (list, tuple)):
+        text = " ; ".join(str(item) for item in data)
+    else:
+        text = str(data)
+
+    markers: List[str] = []
+    if re.search(r"CYP2C9", text, re.IGNORECASE) and re.search(
+        r"\*\s*[23]\b", text, re.IGNORECASE
+    ):
+        markers.append("CYP2C9 *2/*3 (reduced S-warfarin clearance)")
+    if re.search(r"VKORC1", text, re.IGNORECASE) and re.search(
+        r"-?1639\s*A\s*/?\s*A\b|\bAA\b", text, re.IGNORECASE
+    ):
+        markers.append("VKORC1 -1639 AA (increased warfarin sensitivity)")
+    return markers
+
+
+def _is_pregnant(patient_context: Optional[Dict[str, Any]]) -> bool:
+    context = patient_context or {}
+    value = context.get("pregnant", context.get("pregnancy"))
+    if isinstance(value, str):
+        return value.strip().lower() in {"yes", "true", "y", "1"}
+    return bool(value)
+
+
 def _build_organ_alerts(
     drugs: List[Dict[str, Any]],
     patient_context: Optional[Dict[str, Any]],
     duplicate_therapies: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Patient-organ context alerts (renal, geriatric, hepatic)."""
+    """Patient-organ context alerts (renal, geriatric, hepatic, INR, genotype, pregnancy)."""
     alerts: List[Dict[str, Any]] = []
     context = patient_context or {}
 
@@ -495,6 +641,108 @@ def _build_organ_alerts(
                     "source": "patient_context_hepatic_impairment",
                 })
 
+    # --- Coagulation: INR > 4 on warfarin ----------------------------------
+    try:
+        inr = float(context["inr"]) if context.get("inr") is not None else None
+    except (TypeError, ValueError):
+        inr = None
+    if inr is not None and inr > 4:
+        for rec in drugs:
+            if _is_warfarin(rec):
+                alerts.append({
+                    "drug": rec.get("generic"),
+                    "type": "inr_elevated_bleeding_risk",
+                    "organ": "coagulation",
+                    "severity": "CRITICAL",
+                    "title": "Critical INR Elevation: Warfarin Bleeding Risk",
+                    "mechanism": (
+                        f"INR {inr:g} exceeds 4.0 while on warfarin: markedly "
+                        "increased risk of major haemorrhage."
+                    ),
+                    "action": (
+                        "Hold or adjust warfarin under urgent physician review; "
+                        "recheck INR and assess for bleeding."
+                    ),
+                    "source": "patient_context_inr_gt_4",
+                })
+
+    # --- Pharmacogenomics: warfarin sensitivity -----------------------------
+    markers = _genotype_warfarin_markers(context)
+    if markers:
+        for rec in drugs:
+            if _is_warfarin(rec):
+                alerts.append({
+                    "drug": rec.get("generic"),
+                    "type": "pharmacogenomic_warfarin_sensitivity",
+                    "organ": "coagulation",
+                    "severity": "HIGH",
+                    "title": "Warfarin Sensitivity: Dose Review Required",
+                    "mechanism": (
+                        "Genotype-associated warfarin sensitivity: "
+                        + "; ".join(markers)
+                        + ". Reduced dose requirements and slower INR stabilisation."
+                    ),
+                    "action": (
+                        "Request pharmacist/physician genotype-guided dose review "
+                        "and intensify INR monitoring."
+                    ),
+                    "source": "patient_context_genotype",
+                })
+
+    # --- Pregnancy: warfarin contraindication + NSAID third-trimester warning
+    if _is_pregnant(context):
+        trimester = str(context.get("trimester") or "").strip().lower()
+        try:
+            week = (
+                float(context["gestational_week"])
+                if context.get("gestational_week") is not None else None
+            )
+        except (TypeError, ValueError):
+            week = None
+        if not trimester and week is not None:
+            trimester = "third" if week > 28 else "second" if week > 14 else "first"
+        trimester_note = (
+            " (current third trimester)" if "3" in trimester or "third" in trimester else ""
+        )
+        for rec in drugs:
+            if _is_warfarin(rec):
+                alerts.append({
+                    "drug": rec.get("generic"),
+                    "type": "absolute_contraindication",
+                    "organ": "pregnancy",
+                    "severity": "CRITICAL",
+                    "title": "Absolute Contraindication: Warfarin in Pregnancy",
+                    "mechanism": (
+                        "Warfarin crosses the placenta and is associated with "
+                        "fetal bleeding, teratogenicity and fetal death; it is "
+                        "contraindicated in pregnancy."
+                    ),
+                    "action": (
+                        "Do not administer. Escalate immediately to a physician "
+                        "for a pregnancy-safe anticoagulation plan."
+                    ),
+                    "source": "patient_context_pregnant",
+                })
+            if _is_nsaid(rec):
+                alerts.append({
+                    "drug": rec.get("generic"),
+                    "type": "pregnancy_nsaid_warning",
+                    "organ": "pregnancy",
+                    "severity": "HIGH",
+                    "title": "NSAID Use in Pregnancy (Third-Trimester Risk)",
+                    "mechanism": (
+                        "NSAIDs in the third trimester can cause premature "
+                        "closure of the ductus arteriosus, neonatal renal "
+                        "impairment and prolonged labour" + trimester_note + ". "
+                        "Avoid in the third trimester; use only on specialist advice."
+                    ),
+                    "action": (
+                        "Avoid NSAIDs from 28 weeks' gestation; review analgesic "
+                        "choice with the treating clinician."
+                    ),
+                    "source": "patient_context_pregnant_nsaid",
+                })
+
     return alerts
 
 
@@ -526,6 +774,57 @@ class MultiDrugSafetyEngine:
             except Exception as e:
                 logger.error(f"Failed to initialize UnifiedToxEngine: {e}")
 
+    # -- molecular profiling helpers ----------------------------------------
+    def _cardiotox_from_profile(self, profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Stable cardiotox view consumed by the frontend and top-level report."""
+        herg = profile.get("herg") if isinstance(profile, dict) else None
+        if isinstance(herg, dict) and herg.get("probability") is not None:
+            ci = herg.get("confidence_interval") or {}
+            return {
+                "probability": herg.get("probability"),
+                "conformal_ci_95": [ci.get("lower"), ci.get("upper")],
+                "liability": herg.get("risk_level"),
+            }
+        return dict(self.FALLBACK_CARDIO)
+
+    def _aggregate_ingredient_profiles(
+        self, ingredient_profiles: List[Dict[str, Any]], product_name: str = ""
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Worst-case aggregation across the ingredients of a combination product.
+
+        The ingredient with the highest hERG probability (tie-break: composite
+        toxicity score) supplies the product-level profile; its conformal
+        interval is therefore internally consistent with the reported hazard.
+        """
+        usable = [entry for entry in ingredient_profiles
+                  if isinstance(entry.get("toxicity_profile"), dict)]
+        if not usable:
+            return None
+
+        def rank(entry: Dict[str, Any]) -> Tuple[float, float]:
+            profile = entry["toxicity_profile"]
+            herg = profile.get("herg") or {}
+            return (
+                float(herg.get("probability") or 0.0),
+                float(profile.get("overall_toxicity_score") or 0.0),
+            )
+
+        worst = max(usable, key=rank)["toxicity_profile"]
+        aggregate = dict(worst)
+        aggregate["drug_name"] = product_name or worst.get("drug_name", "")
+        aggregate["ingredient_screening"] = True
+        aggregate["high_risk_flags"] = list(dict.fromkeys(
+            flag
+            for entry in usable
+            for flag in (entry["toxicity_profile"].get("high_risk_flags") or [])
+        ))
+        aggregate["ingredient_applicability"] = {
+            str(entry.get("name")): entry["toxicity_profile"].get("applicability_domain")
+            for entry in usable
+        }
+        return aggregate
+
     # -- public API ---------------------------------------------------------
     def analyze_regimen(
         self,
@@ -551,26 +850,6 @@ class MultiDrugSafetyEngine:
                 rec_copy = dict(rec)
                 rec_copy["query_name"] = raw
                 rec_copy["ingredients"] = get_ingredients(rec)
-                smiles = rec.get("smiles", "")
-                if self.tox_engine and smiles:
-                    try:
-                        profile = self.tox_engine.predict(smiles, drug_name=rec_copy.get("generic", raw))
-                        rec_copy["toxicity_profile"] = profile
-                        herg = profile.get("herg") if isinstance(profile, dict) else None
-                        if herg:
-                            ci = herg.get("confidence_interval", {})
-                            rec_copy["cardiotox"] = {
-                                "probability": herg.get("probability"),
-                                "conformal_ci_95": [ci.get("lower"), ci.get("upper")],
-                                "liability": herg.get("risk_level"),
-                            }
-                        else:
-                            rec_copy["cardiotox"] = dict(self.FALLBACK_CARDIO)
-                    except Exception as e:
-                        logger.error(f"Error profiling {raw}: {e}")
-                        rec_copy["cardiotox"] = dict(self.FALLBACK_CARDIO)
-                else:
-                    rec_copy["cardiotox"] = dict(self.FALLBACK_CARDIO)
             else:
                 rec_copy = {
                     "generic": raw.title(),
@@ -582,18 +861,59 @@ class MultiDrugSafetyEngine:
                     "query_name": raw,
                 }
                 rec_copy["ingredients"] = get_ingredients(rec_copy)
+
+            # FDC-aware molecular screening: every active ingredient is
+            # predicted separately, retained on the record, and aggregated
+            # worst-case for the product-level profile/CI.
+            ingredient_profiles: List[Dict[str, Any]] = []
+            if self.tox_engine:
+                for ingredient in rec_copy["ingredients"]:
+                    ing_smiles = str(ingredient.get("smiles") or "")
+                    entry: Dict[str, Any] = {
+                        "name": ingredient.get("name") or rec_copy.get("generic", raw),
+                        "smiles": ing_smiles,
+                        "strength_mg": ingredient.get("strength_mg"),
+                        "class": ingredient.get("class", ""),
+                        "toxicity_profile": None,
+                    }
+                    if ing_smiles:
+                        try:
+                            entry["toxicity_profile"] = self.tox_engine.predict(
+                                ing_smiles, drug_name=str(entry["name"])
+                            )
+                        except Exception as e:
+                            logger.error(f"Error profiling ingredient {entry['name']}: {e}")
+                    entry["cardiotox"] = self._cardiotox_from_profile(
+                        entry["toxicity_profile"]
+                    )
+                    ingredient_profiles.append(entry)
+            rec_copy["ingredient_profiles"] = ingredient_profiles
+
+            aggregate = self._aggregate_ingredient_profiles(
+                ingredient_profiles, str(rec_copy.get("generic", raw))
+            )
+            rec_copy["toxicity_profile"] = aggregate
+
             # Guarantee a stable shape for frontend consumers.
-            rec_copy.setdefault("toxicity_profile", None)
             rec_copy.setdefault("cardiotox", dict(self.FALLBACK_CARDIO))
             rec_copy.setdefault("ingredients", get_ingredients(rec_copy))
+            rec_copy["cardiotox"] = self._cardiotox_from_profile(
+                rec_copy.get("toxicity_profile")
+            )
             normalized_drugs.append(rec_copy)
 
-        interactions = _screen_interactions(normalized_drugs, raw_names, patient_context)
+        # OTC medications are part of the real exposure: screen them for DDIs
+        # and duplicate therapy just like prescribed products.
+        otc_records, otc_names = _otc_drug_records(patient_context)
+        screened_drugs = normalized_drugs + otc_records
+        screened_names = raw_names + otc_names
+
+        interactions = _screen_interactions(screened_drugs, screened_names, patient_context)
 
         ceiling = _paracetamol_ceiling(patient_context)
-        duplicate_therapies = detect_duplicate_therapy(normalized_drugs, ceiling)
+        duplicate_therapies = detect_duplicate_therapy(screened_drugs, ceiling)
         organ_alerts = _build_organ_alerts(
-            normalized_drugs, patient_context, duplicate_therapies
+            screened_drugs, patient_context, duplicate_therapies
         )
 
         all_food_warnings: List[str] = []
@@ -656,6 +976,11 @@ class MultiDrugSafetyEngine:
                 _safe_float(context.get("age")) >= 65
             ),
             "hepatic_paracetamol_ceiling": bool(context.get("hepatic_impairment")),
+            "elevated_inr": (_safe_float(context.get("inr")) is not None and
+                             _safe_float(context.get("inr")) > 4),
+            "warfarin_genotype_sensitivity": bool(_genotype_warfarin_markers(context)),
+            "pregnancy": _is_pregnant(context),
+            "otc_medications_screened": len(otc_records),
         }
 
         return {
@@ -949,6 +1274,11 @@ def check_interactions(
             "risk_label": risk_label,
             "confidence": round(confidence, 2),
             "description": f"{interaction.get('title', '')}: {interaction.get('mechanism', '')}",
+            "source": interaction.get("source"),
+            "evidence_level": interaction.get("evidence_level", EVIDENCE_LEVEL),
+            "dose_dependent": interaction.get("dose_dependent", False),
+            "patient_dependent": interaction.get("patient_dependent", False),
+            "needs_citation": interaction.get("needs_citation", True),
         })
     return results
 
