@@ -57,7 +57,8 @@ export default function AdherenceView({ onNavigateTab }) {
   }, [fetchAdherence]);
 
   const toggleDose = async (item) => {
-    const newStatus = item.taken ? 'SCHEDULED' : 'TAKEN';
+    // Unchecking a completed dose is an explicit miss, not a return to pending.
+    const newStatus = item.taken ? 'MISSED' : 'TAKEN';
     // Optimistic UI update
     setDoses(prev => prev.map(d => d.id === item.id ? { ...d, taken: !d.taken } : d));
 

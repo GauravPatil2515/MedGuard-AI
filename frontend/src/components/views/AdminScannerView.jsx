@@ -9,13 +9,16 @@ import StatusBadge from '../ui/StatusBadge';
 import { saveMedicine, getAllMedicines, searchMedicines, seedDemoMedicines, getQRCodesByMedicine, saveQRCode } from '../../lib/medicineDatabase';
 import { createMedicineQRData, generateQRCodeDataURL, generatePrintableQRSheet, parseQRData, formatMedicineForDisplay } from '../../lib/qrGenerator';
 import { runFullPipeline } from '../../lib/riskPipeline';
+import { recognizePrescriptionImage } from '../../lib/ocrService';
+import { api } from '../../services/api';
 
-import { API_BASE, hasRemoteBackend } from '../../lib/api';
+import { hasRemoteBackend } from '../../lib/api';
 
 export default function AdminScannerView({ 
   onNavigateTab,
   selectedLang = 'mr',
-  onAddTreatment 
+  onAddTreatment,
+  onRefreshRecord
 }) {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState('environment');
@@ -23,6 +26,7 @@ export default function AdminScannerView({
   const [capturedImage, setCapturedImage] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState('');
+  const [scanError, setScanError] = useState(null);
 
   // Medicine database state
   const [medicineDB, setMedicineDB] = useState([]);
@@ -73,14 +77,11 @@ export default function AdminScannerView({
   const loadDatabase = async () => {
     if (hasRemoteBackend()) {
       try {
-        const res = await fetch(`${API_BASE}/medicines`);
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const data = await res.json();
-          if (data && Array.isArray(data.medicines) && data.medicines.length > 0) {
-            setMedicineDB(dedupeMeds(data.medicines));
-            return;
-          }
+        // API service attaches the Bearer token and handles the offline fallback.
+        const data = await api.getMedicines();
+        if (data && Array.isArray(data.medicines) && data.medicines.length > 0) {
+          setMedicineDB(dedupeMeds(data.medicines));
+          return;
         }
       } catch (e) {
         console.warn("Backend medicine fetch fallback to IndexedDB:", e);
@@ -134,6 +135,31 @@ export default function AdminScannerView({
     setSavedSuccessfully(true);
     setTimeout(() => setSavedSuccessfully(false), 3000);
     loadDatabase();
+  };
+
+  const handleAddToRegimen = async () => {
+    if (!medicineForm.name || !onAddTreatment) return;
+    setIsProcessing(true);
+    setProcessingStep('Re-checking all medicines for clashes...');
+    try {
+      await onAddTreatment({
+        drugName: medicineForm.name,
+        dosage: medicineForm.dosage || '1 dose',
+        frequency: medicineForm.frequency || 'OD',
+        timesOfDay: medicineForm.times || ['09:00'],
+        condition: medicineForm.description || 'As prescribed',
+        sourceOcrConfidence: 1.0,
+      });
+      await onRefreshRecord?.();
+      setSavedSuccessfully(true);
+      setTimeout(() => setSavedSuccessfully(false), 3000);
+    } catch (err) {
+      console.error('Add to regimen error:', err);
+      setScanError('Could not add this medicine to the regimen. Please try again.');
+    } finally {
+      setIsProcessing(false);
+      setProcessingStep('');
+    }
   };
 
   const handleGenerateQR = async () => {
@@ -218,33 +244,81 @@ export default function AdminScannerView({
     printWindow.close();
   };
 
-  const handleScanPrescription = async () => {
+  const handleScanPrescription = async (imageSource = capturedImage) => {
     stopCamera();
-    setCapturedImage(null);
-    setProcessingStep('Analyzing prescription...');
+    setScanError(null);
+    if (!imageSource) {
+      setScanError('No prescription image was captured. Open the camera and take a clear photo first.');
+      return;
+    }
+
+    setProcessingStep('Reading prescription text on this device...');
     setIsProcessing(true);
 
     try {
-      // Use first medicine from DB as template since we can't do OCR in this demo
-      const med = medicineDB[0];
-      setMedicineForm({
-        name: med.name,
-        generic: med.generic,
-        brand: med.brand,
-        dosage: med.dosage,
-        form: med.form,
-        manufacturer: med.manufacturer,
-        batchNumber: med.batchNumber,
-        expiryDate: med.expiryDate,
-        description: med.description,
-        warnings: med.warnings,
-        storage: med.storage,
-        sideEffects: med.sideEffects,
-        interactions: med.interactions
+      const ocrResult = await recognizePrescriptionImage(imageSource, (prog) => {
+        if (prog?.status) setProcessingStep(prog.status);
       });
-      setSelectedMedicine(med);
+      const rawText = (ocrResult?.text || '').trim();
+      if (!rawText) {
+        setScanError('No text could be read from this image. Try a sharper photo in good light.');
+        return;
+      }
+
+      const detected = ocrResult.detectedDrugs || [];
+      if (detected.length === 0) {
+        setScanError(`Text was read, but no medicine name was recognised. Extracted text: "${rawText.slice(0, 120)}". Review it manually before saving.`);
+        setMedicineForm((prev) => ({ ...prev, description: rawText.slice(0, 500) }));
+        return;
+      }
+
+      // Persist every recognised medicine, then load the first one into the edit form.
+      const matchedMedicines = [];
+      for (const drug of detected) {
+        const saved = await saveMedicine({
+          name: drug.brand,
+          generic: drug.generic,
+          brand: drug.brand,
+          dosage: drug.standardDosage,
+          form: 'Tablet',
+          description: `Recognised from prescription scan: ${rawText.slice(0, 300)}`,
+          interactions: [],
+        });
+        matchedMedicines.push({
+          id: String(saved),
+          name: drug.brand,
+          generic: drug.generic,
+          brand: drug.brand,
+          dosage: drug.standardDosage,
+          form: 'Tablet',
+          interactions: [],
+        });
+      }
+
+      const first = matchedMedicines[0];
+      setMedicineForm({
+        name: first.name,
+        generic: first.generic,
+        brand: first.brand,
+        dosage: first.dosage,
+        form: first.form,
+        manufacturer: '',
+        batchNumber: '',
+        expiryDate: '',
+        description: `Recognised from prescription scan: ${rawText.slice(0, 300)}`,
+        warnings: '',
+        storage: '',
+        sideEffects: '',
+        interactions: []
+      });
+      setSelectedMedicine(first);
+      await loadDatabase();
+      if (matchedMedicines.length > 1) {
+        setScanError(null);
+      }
     } catch (err) {
       console.error('Scan error:', err);
+      setScanError('Prescription OCR failed on this device. Check the photo and try again.');
     } finally {
       setIsProcessing(false);
       setProcessingStep('');
@@ -302,8 +376,8 @@ export default function AdminScannerView({
     setCapturedImage(dataUrl);
     stopCamera();
     
-    // Process image - in real app would do OCR
-    await handleScanPrescription();
+    // Read the captured label instead of silently using a database template.
+    await handleScanPrescription(dataUrl);
   };
 
   return (
@@ -337,6 +411,16 @@ export default function AdminScannerView({
           <RefreshCw size={40} className="animate-spin" style={{ color: 'var(--mg-primary)' }} />
           <strong style={{ fontSize: '1.2rem' }}>Processing...</strong>
           <span style={{ fontSize: '1rem', color: '#94a3b8' }}>{processingStep}</span>
+        </div>
+      )}
+
+      {scanError && (
+        <div role="alert" style={{
+          padding: '14px 18px', border: '1px solid var(--mg-danger-border)',
+          background: 'var(--mg-danger-soft)', color: '#991b1b',
+          borderRadius: 'var(--radius-md)', fontSize: '0.9rem', lineHeight: 1.5
+        }}>
+          {scanError}
         </div>
       )}
 
@@ -477,15 +561,28 @@ export default function AdminScannerView({
             title="Medicine Details" 
             subtitle={selectedMedicine ? "Editing existing medicine" : "New medicine information"}
             action={
-              <button 
-                onClick={handleSaveMedicine}
-                className="btn-secondary"
-                style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                disabled={!medicineForm.name}
-              >
-                {savedSuccessfully ? <Check size={16} /> : <Save size={16} />}
-                <span>{savedSuccessfully ? 'Saved!' : 'Save Medicine'}</span>
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button 
+                  onClick={handleSaveMedicine}
+                  className="btn-secondary"
+                  style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+                  disabled={!medicineForm.name}
+                >
+                  {savedSuccessfully ? <Check size={16} /> : <Save size={16} />}
+                  <span>{savedSuccessfully ? 'Saved!' : 'Save Medicine'}</span>
+                </button>
+                {onAddTreatment && (
+                  <button
+                    onClick={handleAddToRegimen}
+                    className="btn-primary"
+                    style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+                    disabled={!medicineForm.name || isProcessing}
+                  >
+                    <Plus size={16} />
+                    <span>Add to Regimen</span>
+                  </button>
+                )}
+              </div>
             }
           >
             <div className="mg-card" style={{ padding: '20px' }}>

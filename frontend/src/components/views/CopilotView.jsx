@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { Send, Mic, Volume2, AlertTriangle, RefreshCw } from 'lucide-react';
 import PageHeader from '../ui/PageHeader';
 import StatusBadge from '../ui/StatusBadge';
-import { API_BASE as DEFAULT_API_BASE, hasRemoteBackend } from '../../lib/api';
+import { hasRemoteBackend } from '../../lib/api';
+import { api } from '../../services/api';
 
-export default function CopilotView({ patientRecord, API_BASE = DEFAULT_API_BASE }) {
+export default function CopilotView({ patientRecord }) {
   const activeTreatments = (patientRecord?.treatments || []).filter(t => t.status === 'active');
   const activeDrugNames = activeTreatments.map(t => `${t.drugName} ${t.dosage}`);
 
@@ -43,31 +44,25 @@ export default function CopilotView({ patientRecord, API_BASE = DEFAULT_API_BASE
 
     if (hasRemoteBackend()) {
       try {
-        const res = await fetch(`${API_BASE}/copilot/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: q,
-            current_regimen: activeDrugNames.length > 0 ? activeDrugNames : ["Warfarin 5mg", "Amiodarone 200mg", "Pantoprazole 40mg"]
-          })
+        // Routed through the API service so the Bearer token is attached.
+        const data = await api.copilotChat({
+          message: q,
+          current_regimen: activeDrugNames.length > 0 ? activeDrugNames : ["Warfarin 5mg", "Amiodarone 200mg", "Pantoprazole 40mg"]
         });
 
-        if (res.ok) {
-          const data = await res.json();
-          setMessages(prev => [
-            ...prev,
-            {
-              id: Date.now() + 1,
-              sender: 'bot',
-              isWarning: !!data.clash_detected,
-              title: data.clash_detected ? "Caution: Medication Clash" : "Clinical Guidance",
-              text: data.reply || data.message || "Consult your physician for personalized medical advice.",
-              recommendation: data.recommendation || null
-            }
-          ]);
-          setIsTyping(false);
-          return;
-        }
+        setMessages(prev => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            sender: 'bot',
+            isWarning: !!data.clash_detected,
+            title: data.clash_detected ? "Caution: Medication Clash" : "Clinical Guidance",
+            text: data.reply || data.message || "Consult your physician for personalized medical advice.",
+            recommendation: data.recommendation || null
+          }
+        ]);
+        setIsTyping(false);
+        return;
       } catch {}
     }
 

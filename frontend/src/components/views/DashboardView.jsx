@@ -8,7 +8,10 @@ import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 
 export default function DashboardView({
+  patientData,
+  patientRecord,
   onNavigateTab,
+  onDoseAction,
   selectedLang = 'mr',
   onEmergencyCall
 }) {
@@ -23,6 +26,18 @@ export default function DashboardView({
   const [refreshing, setRefreshing] = useState(false);
 
   const patientId = user?.patient_id || user?.id || user?.sub || 'patient_mrs_kulkarni_01';
+
+  // Shared on-device record is the source of truth for doses and safety flags.
+  const mapRecordDoses = (record) => (record?.todayDoses || []).map((d) => ({
+    id: d.id,
+    schedule_id: d.treatmentId || d.id,
+    drug_name: d.drugName,
+    dosage: d.dosage,
+    scheduled_time: d.scheduledTime,
+    meal_timing: d.timing,
+    status: d.status,
+    criticality: d.criticality || 'MEDIUM',
+  }));
 
   // Fetch all dashboard data
   const fetchDashboardData = useCallback(async () => {
@@ -80,9 +95,9 @@ export default function DashboardView({
         }
       ];
 
-      setDoses(resolvedDoses);
+      setDoses(patientRecord ? mapRecordDoses(patientRecord) : resolvedDoses);
       setMedicines(medicinesRes?.medicines || []);
-      setRiskEvents(riskRes?.flags || []);
+      setRiskEvents(patientRecord ? (patientRecord.riskEvents || []) : (riskRes?.flags || []));
       setAdherence(adherenceRes);
     } catch (err) {
       console.error('Dashboard fetch error:', err);
@@ -91,12 +106,19 @@ export default function DashboardView({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [patientId]);
+  }, [patientId, patientRecord]);
 
   // Initial load
   useEffect(() => {
     fetchDashboardData();
   }, [fetchDashboardData]);
+
+  // React immediately to dose logs / risk acknowledgements made in other views
+  useEffect(() => {
+    if (!patientRecord) return;
+    setDoses(mapRecordDoses(patientRecord));
+    setRiskEvents(patientRecord.riskEvents || []);
+  }, [patientRecord]);
 
   // Refresh handler
   const handleRefresh = () => {
@@ -128,15 +150,24 @@ export default function DashboardView({
 
   const handleTakeDoseClick = async (dose) => {
     try {
-      await api.logAdherence({
-        patient_id: patientId,
-        drug_name: dose.drug_name || dose.drugName,
-        dosage: dose.dosage,
-        status: 'TAKEN',
-        criticality: dose.criticality || 'MEDIUM',
-        verification_type: 'ONE_CLICK',
-      });
-      // Refresh dashboard after logging
+      const drugName = dose.drug_name || dose.drugName;
+      if (onDoseAction) {
+        // Use the shared store so the header alert count and Safety view update live.
+        const matchingDose = (patientRecord?.todayDoses || []).find(
+          (d) => d.id === dose.id || d.drugName === drugName
+        );
+        await onDoseAction(matchingDose?.id || dose.id, 'TAKEN');
+      } else {
+        await api.logAdherence({
+          patient_id: patientId,
+          drug_name: drugName,
+          dosage: dose.dosage,
+          status: 'TAKEN',
+          criticality: dose.criticality || 'MEDIUM',
+          verification_type: 'ONE_CLICK',
+        });
+      }
+      // Refresh the 30-day adherence overview after logging.
       fetchDashboardData();
     } catch (err) {
       console.error('Failed to log dose:', err);

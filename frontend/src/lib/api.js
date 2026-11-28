@@ -60,6 +60,8 @@ export async function apiFetch(endpoint, options = {}) {
     'Content-Type': 'application/json',
     ...(options.headers || {})
   };
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('access_token') : null;
+  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
 
   const response = await fetch(url, {
     ...options,

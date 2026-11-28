@@ -1,428 +1,339 @@
-import React, { useState } from 'react';
-import { 
-  ShieldCheck, ArrowRight, Camera, Sparkles, Activity, Lock, 
-  AlertTriangle, HeartPulse, FileText, CheckCircle2, ChevronRight, Zap
+import React, { useEffect, useState } from 'react';
+import {
+  ShieldCheck, ArrowRight, Camera, HeartPulse, CheckCircle2,
+  AlertTriangle, Volume2, Activity, Pill, Users, Clock, Lock, ChevronRight
 } from 'lucide-react';
-import StatusBadge from '../ui/StatusBadge';
+import { api } from '../../services/api';
+import { checkInteractions } from '../../lib/riskPipeline';
+
+// Curated plain-language examples. No fabricated precision figures.
+const SCENARIOS = [
+  {
+    id: 'warfarin_combiflam',
+    label: 'Warfarin + Combiflam',
+    drugs: ['Warfarin', 'Combiflam'],
+    level: 'critical',
+    badge: 'Do not take together',
+    title: 'Warfarin + Combiflam',
+    meaning: 'Combiflam can irritate the stomach lining and make platelets less sticky. With Warfarin, this raises the risk of serious internal bleeding.',
+    advice: 'Do not take Combiflam for pain or fever. Ask your doctor about plain Paracetamol instead, and seek advice if you notice unusual bruising or bleeding.',
+  },
+  {
+    id: 'warfarin_amiodarone',
+    label: 'Warfarin + Amiodarone',
+    drugs: ['Warfarin', 'Amiodarone'],
+    level: 'high',
+    badge: 'Needs close monitoring',
+    title: 'Warfarin + Amiodarone',
+    meaning: 'Amiodarone can make Warfarin work more strongly. Your blood may take longer to clot, so the dose may need to be adjusted.',
+    advice: 'Keep your regular INR blood test appointments and tell your doctor before changing either medicine yourself.',
+  },
+  {
+    id: 'amiodarone_azithromycin',
+    label: 'Amiodarone + Azithromycin',
+    drugs: ['Amiodarone', 'Azithromycin'],
+    level: 'high',
+    badge: 'Needs close monitoring',
+    title: 'Amiodarone + Azithromycin',
+    meaning: 'Both medicines can affect the heart rhythm. Taking them together may increase the chance of an irregular heartbeat.',
+    advice: 'Ask your doctor whether a different antibiotic is suitable. Seek help for fainting, dizziness, or palpitations.',
+  },
+  {
+    id: 'pantoprazole_metoprolol',
+    label: 'Pantoprazole + Metoprolol',
+    drugs: ['Pantoprazole', 'Metoprolol'],
+    level: 'safe',
+    badge: 'No clash found',
+    title: 'Pantoprazole + Metoprolol',
+    meaning: 'These two medicines are commonly prescribed together and do not interfere with each other in the checked interaction rules.',
+    advice: 'Take both as prescribed. Pantoprazole works best before breakfast, and Metoprolol should be taken at the same time each day.',
+  },
+];
+
+const EVIDENCE = [
+  { icon: Activity, value: '655 molecules', label: 'used to validate the hERG cardiotoxicity model' },
+  { icon: ShieldCheck, value: 'ROC-AUC 0.8627', label: 'hERG model, 5-fold cross-validation' },
+  { icon: HeartPulse, value: '12 pathways', label: 'screened by the Tox21 toxicity model' },
+  { icon: Lock, value: '21 CFR Part 11', label: 'aligned hash-chained audit ledger' },
+];
+
+const STEPS = [
+  {
+    icon: Camera,
+    title: 'Add the prescription',
+    text: 'Scan a bottle QR code or photograph the prescription. Medicine names and doses are checked before they enter the daily regimen.',
+  },
+  {
+    icon: HeartPulse,
+    title: 'Check every combination',
+    text: 'All active medicines are screened together for interactions and heart-rhythm risk, then shown in plain language.',
+  },
+  {
+    icon: Users,
+    title: 'Keep family in the loop',
+    text: 'Missed critical doses and new clashes are escalated to a caregiver so help can arrive in time.',
+  },
+];
+
+const LANGS = [
+  { id: 'mr', label: 'मराठी', speech: 'mr-IN' },
+  { id: 'hi', label: 'हिंदी', speech: 'hi-IN' },
+  { id: 'en', label: 'English', speech: 'en-US' },
+];
 
 export default function LandingView({ onNavigateTab }) {
-  const [selectedDemoPair, setSelectedDemoPair] = useState('warfarin_amiodarone');
+  const [selectedId, setSelectedId] = useState('warfarin_combiflam');
+  const [check, setCheck] = useState({ status: 'checking', provenance: '' });
+  const [lang, setLang] = useState('mr');
+  const [speaking, setSpeaking] = useState(false);
 
-  const demoScenarios = {
-    warfarin_amiodarone: {
-      drugs: "Warfarin (5mg) + Amiodarone (200mg)",
-      severity: "CRITICAL",
-      mechanism: "Amiodarone inhibits hepatic CYP2C9 and CYP3A4 enzymes, reducing S-warfarin clearance by 45%. This markedly elevates INR (> 5.0), causing severe internal bleeding risk combined with additive hERG cardiac toxicity.",
-      action: "Reduce Warfarin dose by 35%–50% upon Amiodarone initiation. Monitor INR twice weekly."
-    },
-    warfarin_combiflam: {
-      drugs: "Warfarin (5mg) + Combiflam (Ibuprofen + Paracetamol)",
-      severity: "CRITICAL",
-      mechanism: "NSAIDs inhibit COX-1 and suppress platelet aggregation while eroding gastric mucosa. Combined with Warfarin, the hazard ratio for major gastrointestinal hemorrhage increases 300% to 500%.",
-      action: "Avoid OTC NSAIDs (Combiflam, Brufen). Prescribe plain Paracetamol (500mg) for fever or headache."
-    },
-    amiodarone_azithromycin: {
-      drugs: "Amiodarone (200mg) + Azithromycin (500mg)",
-      severity: "HIGH RISK",
-      mechanism: "Both medications block the hERG potassium ion channel, synergistically delaying ventricular repolarization and predisposing to fatal Torsades de Pointes arrhythmia.",
-      action: "Contraindicated combination. Select alternative antibiotic (e.g. Amoxicillin) with neutral electrophysiology."
-    },
-    pantoprazole_metoprolol: {
-      drugs: "Pantoprazole (40mg) + Met-XL (50mg)",
-      severity: "SAFE",
-      mechanism: "No significant pharmacokinetic inhibition or pharmacodynamic competition. Safe concurrent administration for cardiovascular and gastroprotection regimen.",
-      action: "Approved regimen. Take Pantoprazole 30 min before breakfast and Met-XL after meals."
+  const scenario = SCENARIOS.find((item) => item.id === selectedId) || SCENARIOS[0];
+
+  // Try the clinical service first; fall back to the on-device rules offline.
+  useEffect(() => {
+    let active = true;
+    setCheck({ status: 'checking', provenance: '' });
+
+    async function evaluatePair() {
+      try {
+        const result = await api.getSafetyAnalysis(scenario.drugs);
+        if (!active) return;
+        const severity = String(result?.overall_status || '').toUpperCase();
+        setCheck({
+          status: severity.includes('CRIT') ? 'critical' : severity.includes('HIGH') ? 'high' : 'safe',
+          provenance: result?.source === 'backend_ml'
+            ? 'Checked by the clinical service'
+            : 'Checked on this device',
+        });
+      } catch {
+        try {
+          const interactions = await checkInteractions(scenario.drugs, 0.6);
+          if (!active) return;
+          const hasMajor = interactions.some((i) => i.risk_label === 'Major');
+          setCheck({
+            status: hasMajor ? 'critical' : interactions.length > 0 ? 'high' : 'safe',
+            provenance: 'Checked on this device',
+          });
+        } catch {
+          if (active) setCheck({ status: scenario.level, provenance: 'Example result' });
+        }
+      }
     }
+
+    evaluatePair();
+    return () => { active = false; };
+  }, [scenario]);
+
+  const handleListen = () => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(
+      `${scenario.badge}. ${scenario.title}. ${scenario.meaning} ${scenario.advice}`
+    );
+    const selected = LANGS.find((l) => l.id === lang) || LANGS[0];
+    utterance.lang = selected.speech;
+    utterance.rate = 0.9;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
   };
 
-  const activeScenario = demoScenarios[selectedDemoPair];
+  const openApp = () => {
+    if (onNavigateTab) onNavigateTab('login');
+    else window.location.href = '/login';
+  };
+
+  const tagClass = `landing-tag landing-tag--${check.status === 'checking' ? scenario.level : check.status}`;
 
   return (
-    <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '36px', paddingBottom: '40px' }}>
-      
-      {/* ── Top Hero Section ──────────────────────────────────────────────── */}
-      <section style={{
-        textAlign: 'center',
-        padding: '36px 12px 10px 12px',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: '16px'
-      }}>
-        
-        {/* Futuristic Status Badge */}
-        <div style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '8px',
-          padding: '6px 14px',
-          background: 'var(--mg-primary-light)',
-          borderRadius: '999px',
-          border: '1px solid rgba(22, 101, 52, 0.2)',
-          fontSize: '0.82rem',
-          fontWeight: 600,
-          color: 'var(--mg-primary)'
-        }}>
-          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--mg-primary)' }} className="pulse-dot" />
-          <span>Privacy-First • 100% In-Browser Clinical Safety Copilot</span>
-        </div>
-
-        {/* Hero Title */}
-        <h1 style={{
-          fontSize: 'clamp(2rem, 4.5vw, 3.2rem)',
-          fontWeight: 800,
-          letterSpacing: '-0.03em',
-          lineHeight: 1.15,
-          color: 'var(--mg-text-main)',
-          maxWidth: '850px',
-          margin: 0
-        }}>
-          Prevent Fatal Medication Clashes <br />
-          <span style={{ color: 'var(--mg-primary)' }}>Before The First Dose.</span>
-        </h1>
-
-        {/* Hero Subtitle */}
-        <p style={{
-          fontSize: 'clamp(0.98rem, 1.8vw, 1.15rem)',
-          lineHeight: 1.55,
-          color: 'var(--mg-text-muted)',
-          maxWidth: '680px',
-          margin: 0
-        }}>
-          Runs 100% of handwritten OCR, molecular cardiotoxicity GNNs, and multi-drug interaction screening directly on-device in your web browser — zero patient health information ever leaves your hardware.
-        </p>
-
-        {/* Primary Call to Action Buttons */}
-        <div style={{
-          display: 'flex',
-          gap: '12px',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          marginTop: '8px'
-        }}>
-          <button
-            onClick={() => onNavigateTab('dashboard')}
-            className="btn-primary"
-            style={{ padding: '12px 24px', fontSize: '0.96rem', boxShadow: '0 4px 14px rgba(22, 101, 52, 0.25)' }}
-          >
-            <span>Enter Patient Portal</span>
-            <ArrowRight size={16} />
-          </button>
-
-          <button
-            onClick={() => onNavigateTab('scanner')}
-            className="btn-ghost"
-            style={{ padding: '12px 20px', fontSize: '0.96rem' }}
-          >
-            <Camera size={16} />
-            <span>Scan Prescription</span>
-          </button>
-
-          <button
-            onClick={() => onNavigateTab('safety')}
-            className="btn-ghost"
-            style={{ padding: '12px 20px', fontSize: '0.96rem' }}
-          >
-            <ShieldCheck size={16} />
-            <span>Safety Studio</span>
-          </button>
-        </div>
-
-      </section>
-
-      {/* ── Hero Showcase Visual ─────────────────────────────────────────── */}
-      <section style={{
-        position: 'relative',
-        borderRadius: 'var(--radius-lg)',
-        overflow: 'hidden',
-        border: '1px solid var(--mg-card-border)',
-        boxShadow: '0 12px 36px rgba(0, 0, 0, 0.08)',
-        background: '#0f172a'
-      }}>
-        <img 
-          src="/assets/landing_hero.jpg" 
-          alt="MedGuard AI Clinical Intelligence Engine"
-          style={{
-            width: '100%',
-            height: 'auto',
-            maxHeight: '480px',
-            objectFit: 'cover',
-            display: 'block',
-            opacity: 0.95
-          }}
-        />
-
-        {/* Floating Trust Pills Overlay (Desktop) */}
-        <div className="desktop-only" style={{
-          position: 'absolute',
-          bottom: '20px',
-          left: '20px',
-          right: '20px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          gap: '12px',
-          pointerEvents: 'none'
-        }}>
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.85)',
-            backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(255, 255, 255, 0.15)',
-            borderRadius: '999px',
-            padding: '8px 16px',
-            color: '#ffffff',
-            fontSize: '0.8rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}>
-            <Lock size={14} style={{ color: '#4ade80' }} />
-            <span>AES-GCM (256-bit) In-Browser Encrypted Vault</span>
-          </div>
-
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.85)',
-            backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(255, 255, 255, 0.15)',
-            borderRadius: '999px',
-            padding: '8px 16px',
-            color: '#ffffff',
-            fontSize: '0.8rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}>
-            <HeartPulse size={14} style={{ color: '#f87171' }} />
-            <span>hERG Ion Channel QSAR GNN Prediction</span>
-          </div>
-
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.85)',
-            backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(255, 255, 255, 0.15)',
-            borderRadius: '999px',
-            padding: '8px 16px',
-            color: '#ffffff',
-            fontSize: '0.8rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}>
-            <FileText size={14} style={{ color: '#60a5fa' }} />
-            <span>21 CFR Part 11 Tamper-Evident SHA-256 Ledger</span>
-          </div>
-        </div>
-      </section>
-
-      {/* ── 4 Core Pillars Grid ───────────────────────────────────────────── */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ textAlign: 'center', maxWidth: '600px', margin: '0 auto' }}>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--mg-text-main)', margin: '0 0 6px 0' }}>
-            Built for High-Stakes Clinical Safety
-          </h2>
-          <p className="meta-text" style={{ fontSize: '0.9rem' }}>
-            Traditional LLM wrappers leak private medical notes to cloud APIs. MedGuard flips the architecture by keeping all computation on-device.
+    <div className="landing-page fade-in">
+      {/* Split hero — one primary action, one secondary anchor. */}
+      <section className="landing-hero" aria-labelledby="landing-title">
+        <div className="landing-hero__copy">
+          <span className="landing-eyebrow">
+            <ShieldCheck size={15} aria-hidden="true" />
+            Medication safety, in your hands
+          </span>
+          <h1 id="landing-title">
+            Know before the <span>first dose.</span>
+          </h1>
+          <p className="landing-lede">
+            MedGuard checks your medicines for dangerous clashes and reads safety advice aloud in your language.
           </p>
-        </div>
-
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: '16px'
-        }}>
-          
-          <div className="mg-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--mg-primary-light)',
-              color: 'var(--mg-primary)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <Lock size={20} />
-            </div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--mg-text-main)' }}>
-              Zero-Server PHI Privacy
-            </h3>
-            <p className="meta-text" style={{ lineHeight: 1.5, margin: 0 }}>
-              All prescription images, extracted drug names, and diagnostic notes are encrypted with 256-bit AES-GCM and stored in browser IndexedDB. Zero medical data leaves the device.
-            </p>
-          </div>
-
-          <div className="mg-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fee2e2',
-              color: '#dc2626',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <HeartPulse size={20} />
-            </div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--mg-text-main)' }}>
-              Molecular Cardiotoxicity
-            </h3>
-            <p className="meta-text" style={{ lineHeight: 1.5, margin: 0 }}>
-              Attentive FP Graph Neural Network evaluates hERG potassium channel binding affinity, predicting drug-induced QT prolongation with 95% conformal prediction intervals.
-            </p>
-          </div>
-
-          <div className="mg-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fef3c7',
-              color: '#d97706',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <Activity size={20} />
-            </div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--mg-text-main)' }}>
-              Caregiver Live Escalation
-            </h3>
-            <p className="meta-text" style={{ lineHeight: 1.5, margin: 0 }}>
-              Real-time Server-Sent Events (SSE) telemetry stream dispatches urgent notifications to family caregivers when high-criticality medications like Warfarin are missed.
-            </p>
-          </div>
-
-          <div className="mg-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: 'var(--radius-sm)',
-              background: '#e0e7ff',
-              color: '#4338ca',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <FileText size={20} />
-            </div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--mg-text-main)' }}>
-              21 CFR Part 11 Ledger
-            </h3>
-            <p className="meta-text" style={{ lineHeight: 1.5, margin: 0 }}>
-              Tamper-evident cryptographic Write-Ahead Log records every dose verification, prescription scan, and clinical query using SHA-256 hash chaining and HMAC integrity.
-            </p>
-          </div>
-
-        </div>
-      </section>
-
-      {/* ── Interactive DDI Sandbox ──────────────────────────────────────── */}
-      <section className="mg-card" style={{ padding: '28px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Zap size={18} style={{ color: 'var(--mg-primary)' }} />
-              <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--mg-text-main)' }}>
-                Live Interaction Triage Sandbox
-              </h3>
-            </div>
-            <p className="meta-text" style={{ marginTop: '4px' }}>
-              Select a drug pair to test in-browser clinical pharmacology analysis:
-            </p>
-          </div>
-
-          <button
-            onClick={() => onNavigateTab('safety')}
-            className="btn-ghost"
-            style={{ padding: '6px 14px', fontSize: '0.8rem' }}
-          >
-            <span>Open Safety Studio</span>
-            <ChevronRight size={14} />
-          </button>
-        </div>
-
-        {/* Demo Selector Tabs */}
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '16px 0 20px 0' }}>
-          {[
-            { id: 'warfarin_amiodarone', label: 'Warfarin + Amiodarone' },
-            { id: 'warfarin_combiflam', label: 'Warfarin + Combiflam' },
-            { id: 'amiodarone_azithromycin', label: 'Amiodarone + Azithromycin' },
-            { id: 'pantoprazole_metoprolol', label: 'Pantoprazole + Metoprolol' }
-          ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setSelectedDemoPair(tab.id)}
-              className={selectedDemoPair === tab.id ? 'btn-primary' : 'btn-ghost'}
-              style={{ padding: '7px 14px', fontSize: '0.82rem' }}
-            >
-              {tab.label}
+          <div className="landing-actions">
+            <button type="button" className="landing-btn landing-btn--primary" onClick={openApp}>
+              Open the app
+              <ArrowRight size={18} aria-hidden="true" />
             </button>
+            <a className="landing-btn landing-btn--secondary" href="#safety">
+              See the safety engine
+            </a>
+          </div>
+        </div>
+        <div className="landing-hero__shot">
+          <img
+            src="/assets/screens/dashboard.png"
+            alt="MedGuard dashboard showing today's doses and medication safety status"
+            width="1440"
+            height="900"
+          />
+        </div>
+      </section>
+
+      {/* Factual evidence strip — repo numbers only. */}
+      <section className="landing-evidence" aria-label="Validation evidence">
+        {EVIDENCE.map(({ icon: Icon, value, label }) => (
+          <div className="landing-evidence__item" key={value}>
+            <span className="landing-evidence__icon"><Icon size={19} aria-hidden="true" /></span>
+            <div>
+              <strong>{value}</strong>
+              <span>{label}</span>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      {/* Asymmetric real-app composition. */}
+      <section className="landing-section" id="safety" aria-labelledby="safety-title">
+        <div className="landing-section__head">
+          <h2 id="safety-title">See it in action</h2>
+          <p>The same screens your family sees: clear safety alerts on one side, a calm caregiver view on the other.</p>
+        </div>
+        <div className="landing-shots">
+          <div>
+            <div className="landing-shot-frame landing-shot-frame--wide">
+              <img
+                src="/assets/screens/safety.png"
+                alt="MedGuard safety screen explaining a Warfarin and Amiodarone warning in plain language"
+                width="1440"
+                height="900"
+                loading="lazy"
+              />
+            </div>
+            <p className="landing-image-caption">
+              <AlertTriangle size={15} aria-hidden="true" />
+              One warning, explained in words a patient can act on.
+            </p>
+          </div>
+          <div className="landing-shots__secondary">
+            <div className="landing-shot-frame landing-shot-frame--narrow">
+              <img
+                src="/assets/screens/caregiver.png"
+                alt="MedGuard caregiver screen showing medication adherence and today's dose activity"
+                width="1440"
+                height="900"
+                loading="lazy"
+              />
+            </div>
+            <p className="landing-shot-note">
+              Caregivers see the same record: what was taken, what is pending, and where attention is needed.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive DDI sandbox with local fallback. */}
+      <section className="mg-card landing-sandbox" id="sandbox" aria-labelledby="sandbox-title">
+        <div>
+          <div className="landing-section__head">
+            <h2 id="sandbox-title">Try the interaction check</h2>
+            <p>Choose a common pair to see the kind of guidance MedGuard gives.</p>
+          </div>
+          <ul className="landing-pair-list" style={{ marginTop: '20px' }}>
+            {SCENARIOS.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="landing-pair"
+                  aria-pressed={selectedId === item.id}
+                  onClick={() => setSelectedId(item.id)}
+                >
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="landing-readout" aria-live="polite">
+          <div className="landing-readout__head">
+            <h3>{scenario.title}</h3>
+            <span className={tagClass}>{check.status === 'checking' ? 'Checking' : scenario.badge}</span>
+          </div>
+          <p><strong>What this means:</strong> {scenario.meaning}</p>
+          <p className="landing-readout__advice"><strong>What to do:</strong> {scenario.advice}</p>
+          <div className="landing-readout__foot">
+            <span>{check.provenance || 'Checking on this device…'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <label className="landing-lang" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                <span className="sr-only" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+                  Audio language
+                </span>
+                <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ border: 'none', background: 'transparent', color: 'inherit' }}>
+                  {LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                </select>
+              </label>
+              <button type="button" className="landing-audio" onClick={handleListen}>
+                <Volume2 size={16} aria-hidden="true" />
+                {speaking ? 'Playing…' : 'Listen'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Three-step vertical timeline. */}
+      <section className="landing-section" aria-labelledby="how-title">
+        <div className="landing-section__head">
+          <h2 id="how-title">How it works</h2>
+          <p>Three quiet steps from a prescription to a safer daily routine.</p>
+        </div>
+        <ol className="landing-steps">
+          {STEPS.map(({ icon: Icon, title, text }, index) => (
+            <li className="landing-step" key={title}>
+              <div>
+                <span className="landing-step__index">Step {index + 1}</span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </div>
+              <span className="landing-step__icon"><Icon size={20} aria-hidden="true" /></span>
+            </li>
           ))}
+        </ol>
+      </section>
+
+      {/* Vernacular accessibility. */}
+      <section className="mg-card landing-access" aria-labelledby="access-title">
+        <div className="landing-section__head">
+          <h2 id="access-title">Made for every reader in the family</h2>
+          <p>Large, high-contrast type and spoken guidance in the language you are comfortable with.</p>
+          <ul style={{ marginTop: '8px' }}>
+            <li><CheckCircle2 size={17} aria-hidden="true" /> Clear, plain-language warnings instead of lab jargon</li>
+            <li><CheckCircle2 size={17} aria-hidden="true" /> Marathi, Hindi, and English voice guidance</li>
+            <li><CheckCircle2 size={17} aria-hidden="true" /> Full keyboard navigation and visible focus states</li>
+            <li><CheckCircle2 size={17} aria-hidden="true" /> Reduced motion when your device asks for it</li>
+          </ul>
         </div>
-
-        {/* Readout Card */}
-        <div style={{
-          padding: '20px',
-          borderRadius: 'var(--radius-md)',
-          background: activeScenario.severity === 'CRITICAL' ? 'var(--mg-danger-soft)' : activeScenario.severity === 'HIGH RISK' ? '#fff7ed' : 'var(--mg-success-soft)',
-          border: activeScenario.severity === 'CRITICAL' ? '1px solid var(--mg-danger-border)' : activeScenario.severity === 'HIGH RISK' ? '1px solid #fed7aa' : '1px solid rgba(22, 101, 52, 0.2)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <strong style={{ fontSize: '1.05rem', color: 'var(--mg-text-main)' }}>
-              {activeScenario.drugs}
-            </strong>
-            <StatusBadge 
-              type={activeScenario.severity === 'CRITICAL' ? "danger" : activeScenario.severity === 'HIGH RISK' ? "warning" : "success"}
-              label={activeScenario.severity}
-            />
-          </div>
-
-          <div style={{ fontSize: '0.88rem', lineHeight: 1.5, color: 'var(--mg-text-main)', marginBottom: '10px' }}>
-            <strong>Pharmacological Mechanism: </strong>{activeScenario.mechanism}
-          </div>
-
-          <div style={{
-            fontSize: '0.84rem',
-            padding: '10px 12px',
-            background: 'rgba(255, 255, 255, 0.8)',
-            borderRadius: 'var(--radius-sm)',
-            border: '1px solid rgba(0, 0, 0, 0.05)',
-            color: 'var(--mg-text-main)'
-          }}>
-            <strong>Clinical Directive: </strong>{activeScenario.action}
-          </div>
+        <div className="landing-access__panel">
+          <Clock size={22} aria-hidden="true" />
+          <strong>A calm reminder, not another alarm</strong>
+          <p>Warnings explain the risk and the next step. Nothing is hidden behind a score, and no medicine data needs to leave the device to be read aloud.</p>
+          <Pill size={22} aria-hidden="true" />
         </div>
       </section>
 
-      {/* ── Ready to Start Banner ────────────────────────────────────────── */}
-      <section style={{
-        textAlign: 'center',
-        padding: '30px 20px',
-        background: 'var(--mg-card-subtle)',
-        borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--mg-card-border)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: '12px'
-      }}>
-        <h3 style={{ margin: 0, fontSize: '1.3rem', fontWeight: 800, color: 'var(--mg-text-main)' }}>
-          Ready to verify clinical safety?
-        </h3>
-        <p className="meta-text" style={{ maxWidth: '500px', margin: 0 }}>
-          Launch the patient intake flow for Mrs. Sumitra Kulkarni or upload a new handwritten prescription now.
-        </p>
-        <button
-          onClick={() => onNavigateTab('dashboard')}
-          className="btn-primary"
-          style={{ padding: '12px 26px', fontSize: '0.94rem', marginTop: '6px' }}
-        >
-          <span>Launch Clinical Dashboard</span>
-          <ArrowRight size={16} />
-        </button>
+      {/* Distinct final intent: enter the sandbox, not a repeated app CTA. */}
+      <section className="landing-final">
+        <div>
+          <h2>Want to see a warning before trusting it?</h2>
+          <p>Try a real drug pair in the interaction check above and read the advice in plain language.</p>
+        </div>
+        <a className="landing-btn landing-btn--quiet" href="#sandbox">
+          Try the interaction check
+          <ChevronRight size={17} aria-hidden="true" />
+        </a>
       </section>
-
     </div>
   );
 }

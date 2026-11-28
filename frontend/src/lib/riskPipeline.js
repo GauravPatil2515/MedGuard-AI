@@ -184,9 +184,12 @@ export async function runLocalOCR(imageInput) {
   if (!hasRemoteBackend()) return '';
   // If backend is available, we can also query the backend OCR endpoint
   try {
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('access_token') : null;
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${getApiBase()}/rx/ocr`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ image_data: imageInput })
     });
     if (res.ok) {

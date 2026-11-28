@@ -245,6 +245,14 @@ class ApiService {
     });
   }
 
+  // ========== Copilot ==========
+  async copilotChat(payload) {
+    return this.request('/copilot/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   // ========== Caregiver ==========
   async getCaregivers(patientId) {
     return this.request(`/patients/${patientId}/caregivers`);

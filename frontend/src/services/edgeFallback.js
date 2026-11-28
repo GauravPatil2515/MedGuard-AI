@@ -217,7 +217,7 @@ function computeAdherenceSummary(record) {
   const rate = Math.round((totalTaken / Math.max(1, totalScheduled)) * 100);
 
   const heatmap = {};
-  for (let i = 0; i < 14; i += 1) {
+  for (let i = 0; i < 30; i += 1) {
     const dt = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
     heatmap[dt] = {
       taken: i === 0 ? takenToday : Math.max(1, doses.length - (i % 5 === 0 ? 1 : 0)),

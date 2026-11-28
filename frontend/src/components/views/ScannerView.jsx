@@ -15,7 +15,8 @@ import { useAuth } from '../../context/AuthContext';
 let html5QrCodeScanner = null;
 
 export default function ScannerView({
-  onNavigateTab
+  onNavigateTab,
+  onRefreshRecord
 }) {
   const { user } = useAuth();
   const patientId = user?.id;
@@ -268,6 +269,8 @@ export default function ScannerView({
 
       const res = await api.getMedicines();
       setMedicines(res.medicines || []);
+      // Recompute clashes in the shared record as soon as the treatment is stored.
+      if (onRefreshRecord) await onRefreshRecord();
       setAddedSuccess(true);
     } catch (err) {
       console.error('Failed to add medicine:', err);

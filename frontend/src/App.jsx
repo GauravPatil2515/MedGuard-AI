@@ -27,7 +27,9 @@ import LoginPage from './components/LoginPage';
 import { 
   loadPatientRecord, 
   logDoseStatus, 
-  addTreatment
+  addTreatment,
+  removeTreatment,
+  updateRiskStatus
 } from './lib/patientRecordStore';
 import { getApiBase, hasRemoteBackend } from './lib/api';
 import { subscribeToCaregiverAlerts } from './lib/firebase';
@@ -293,13 +295,15 @@ function AppContent() {
   const handleDoseAction = async (doseId, status) => {
     if (!patientRecord) return;
     try {
-      const updated = await logDoseStatus(patientRecord, doseId, status);
+      // Re-read the encrypted record first so rapid actions never overwrite each other.
+      const currentRecord = await loadPatientRecord(patientRecord.patientId || 'patient_mrs_kulkarni_01');
+      const updated = await logDoseStatus(currentRecord, doseId, status);
       setPatientRecord(updated);
 
-      const targetDose = (patientRecord.todayDoses || []).find(d => d.id === doseId);
+      const targetDose = (currentRecord.todayDoses || []).find(d => d.id === doseId);
       if (targetDose) {
         api.logDose({
-          patient_id: patientRecord.patientId || "patient_mrs_kulkarni_01",
+          patient_id: currentRecord.patientId || "patient_mrs_kulkarni_01",
           drug_name: targetDose.drugName,
           status: status,
           criticality: targetDose.criticality || "HIGH"
@@ -319,6 +323,43 @@ function AppContent() {
       return updated;
     } catch (err) {
       console.error("Add treatment error:", err);
+      return null;
+    }
+  };
+
+  // 5. Remove a treatment and reflect the re-evaluated safety state immediately
+  const handleRemoveTreatment = async (treatmentId) => {
+    if (!patientRecord) return;
+    try {
+      const currentRecord = await loadPatientRecord(patientRecord.patientId || 'patient_mrs_kulkarni_01');
+      const updated = await removeTreatment(currentRecord, treatmentId);
+      setPatientRecord(updated);
+    } catch (err) {
+      console.error('Remove treatment error:', err);
+    }
+  };
+
+  // 6. Acknowledge a risk flag and keep the header count / Safety view in sync
+  const handleAcknowledgeRisk = async (riskId, newStatus = 'acknowledged') => {
+    if (!patientRecord) return;
+    try {
+      const currentRecord = await loadPatientRecord(patientRecord.patientId || 'patient_mrs_kulkarni_01');
+      const updated = await updateRiskStatus(currentRecord, riskId, newStatus);
+      setPatientRecord(updated);
+    } catch (err) {
+      console.error('Acknowledge risk error:', err);
+    }
+  };
+
+  // 7. Refresh the shared record after a scan adds a treatment (recomputes clashes)
+  const refreshRecord = async () => {
+    const patientId = patientRecord?.patientId || user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
+    try {
+      const record = await loadPatientRecord(patientId);
+      setPatientRecord(record);
+      return record;
+    } catch (err) {
+      console.error('Record refresh error:', err);
       return null;
     }
   };
@@ -467,6 +508,7 @@ function AppContent() {
               onNavigateTab={handleNavigateTab}
               selectedLang={selectedLang}
               onAddTreatment={handleAddTreatment}
+              onRefreshRecord={refreshRecord}
               API_BASE={API_BASE}
             />
           </ProtectedRoute>
@@ -487,6 +529,7 @@ function AppContent() {
               />} />
               <Route path="/scanner" element={<ScannerView
                 onNavigateTab={handleNavigateTab}
+                onRefreshRecord={refreshRecord}
               />} />
               <Route path="/caregiver" element={<CaregiverView
                 onNavigateTab={handleNavigateTab}
@@ -499,7 +542,7 @@ function AppContent() {
               />} />
               <Route path="/safety" element={<SafetyView
                 patientRecord={patientRecord}
-                onAcknowledgeRisk={() => {}}
+                onAcknowledgeRisk={handleAcknowledgeRisk}
                 onNavigateTab={handleNavigateTab}
                 selectedLang={selectedLang}
                 onEmergencyCall={handleEmergencyCall}
@@ -511,6 +554,7 @@ function AppContent() {
               <Route path="/medications" element={<MedicationsView
                 patientData={patientData}
                 patientRecord={patientRecord}
+                onRemoveTreatment={handleRemoveTreatment}
                 onDoseAction={handleDoseAction}
                 API_BASE={API_BASE}
               />} />
