@@ -50,7 +50,7 @@ SAFE CAP⁺ bridges physical child-resistant medication packaging with an advanc
 
 Traditional health applications act as basic alarms without assessing whether a drug combination triggers fatal interactions. SAFE CAP⁺ integrates deep learning Graph Neural Networks (Tox21 GSAT for 12 endocrine/stress pathways, ClinTox for clinical trial failure prediction) and Random Forest models (ROC-AUC 0.8627) to screen for cardiac hERG QT-prolongation and lethal CYP3A4/CYP2C9 enzyme-mediated interactions (such as Warfarin-NSAID hemorrhage risks). 
 
-The physical medicine bottle features 1-scan QR onboarding, localized vernacular audio guides (Marathi, Hindi, English) for elderly and low-literacy patients, and instant real-time caregiver escalation with 21 CFR Part 11 compliant audit logging.
+The physical medicine bottle features 1-scan QR onboarding, localized vernacular audio guides (Marathi, Hindi, English) for elderly and low-literacy patients, and instant real-time caregiver escalation with 21 CFR Part 11-aligned tamper-evident audit logging.
 ```
 
 ---

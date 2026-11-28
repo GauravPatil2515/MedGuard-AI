@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+medguard_audit.db-shm
+medguard_audit.db-wal
+*.log
+.env
+.git/

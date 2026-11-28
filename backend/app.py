@@ -54,10 +54,10 @@ from services.sqlalchemy_service import (
     create_patient, create_caregiver, link_caregiver, get_patient_caregivers, get_caregiver_patients,
     create_schedule, get_patient_schedules, get_todays_schedule,
     log_dose_event, get_adherence_summary, save_safety_assessment, get_patient_safety_assessments,
-    log_audit_event, get_audit_trail,
-    User, Patient, Caregiver, PatientCaregiverLink, MedicationSchedule, DoseEvent, SafetyAssessment, AuditRecord,
+    User, Patient, Caregiver, PatientCaregiverLink, MedicationSchedule, DoseEvent, SafetyAssessment,
     UserRole, CriticalityLevel, DoseStatus, _uid
 )
+from services.bottle_qr import sign_bottle_qr, verify_bottle_qr
 from services.openfda_service import cross_reference_drugs
 from services.risk_pipeline import run_full_pipeline, extract_drugs, check_interactions
 from services.auth_service import (
@@ -102,6 +102,47 @@ def broadcast_caregiver_alert(alert_data: Dict[str, Any]):
     for dq in dead_queues:
         if dq in caregiver_event_queues:
             caregiver_event_queues.remove(dq)
+
+
+def extract_primary_herg(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract the highest-risk hERG probability + conformal bounds from a safety report.
+
+    The orchestrator exposes these at the top level; older report shapes are handled
+    here so persistence never writes NULLs when a molecular profile was computed.
+    """
+    if not report:
+        return {}
+    if report.get("herg_probability") is not None:
+        return {
+            "probability": report.get("herg_probability"),
+            "conformal_lower": report.get("conformal_lower"),
+            "conformal_upper": report.get("conformal_upper"),
+        }
+
+    best = None
+    for drug in report.get("drugs", []) or []:
+        herg = (drug.get("toxicity_profile") or {}).get("herg") or {}
+        if herg.get("probability") is not None:
+            if best is None or float(herg["probability"]) > float(best.get("probability") or 0):
+                best = herg
+    if best is None:
+        for drug in report.get("drugs", []) or []:
+            card = drug.get("cardiotox") or {}
+            if card.get("probability") is not None:
+                ci = card.get("conformal_ci_95") or [None, None]
+                return {
+                    "probability": card.get("probability"),
+                    "conformal_lower": ci[0] if len(ci) > 0 else None,
+                    "conformal_upper": ci[1] if len(ci) > 1 else None,
+                }
+    if best is None:
+        return {}
+    ci = best.get("confidence_interval") or {}
+    return {
+        "probability": best.get("probability"),
+        "conformal_lower": ci.get("lower"),
+        "conformal_upper": ci.get("upper"),
+    }
 
 
 @app.route("/api/health", methods=["GET"])
@@ -361,7 +402,18 @@ def scan_prescription():
     raw_text = data.get("raw_text") or request.form.get("raw_text")
     patient_id = data.get("patient_id", "patient_mrs_kulkarni_01")
     prescription_id = data.get("prescription_id", f"rx_{int(time.time())}")
-    
+
+    # Validate a cryptographically signed SAFE CAP+ bottle QR when one is supplied.
+    qr_payload = data.get("qr_data")
+    qr_verification = verify_bottle_qr(qr_payload) if qr_payload else {
+        "valid": False, "status": "NO_QR_SUPPLIED"
+    }
+    if qr_verification.get("status") == "INVALID_SIGNATURE":
+        return jsonify({
+            "error": "Bottle QR signature verification failed",
+            "qr_verification": qr_verification
+        }), 403
+
     if raw_text:
         extracted_drugs = parse_prescription_text(raw_text)
         text_for_risk = raw_text
@@ -371,10 +423,11 @@ def scan_prescription():
         text_for_risk = " ".join([m["raw_name"] for m in extracted_drugs])
     
     drug_names = [d["raw_name"] for d in extracted_drugs]
-    safety_report = safety_engine.analyze_regimen(drug_names)
+    patient_context = data.get("patient_context")
+    safety_report = safety_engine.analyze_regimen(drug_names, patient_context=patient_context)
     
     # Secondary ML Risk Analysis Pipeline
-    risk_analysis = run_full_pipeline(text_for_risk)
+    risk_analysis = run_full_pipeline(text_for_risk, patient_context=patient_context)
     
     # Persist risk analysis into database
     try:
@@ -387,14 +440,15 @@ def scan_prescription():
                 max_severity = "Moderate"
 
         from services.sqlalchemy_service import save_safety_assessment
+        herg_info = extract_primary_herg(safety_report)
         save_safety_assessment(
             patient_id=patient_id,
             drugs_analyzed=drug_names,
             overall_status=max_severity,
             interaction_count=len(risk_analysis.get("interactions", [])),
-            herg_cardiotox_prob=safety_report.get("herg_probability"),
-            conformal_lower=safety_report.get("conformal_lower"),
-            conformal_upper=safety_report.get("conformal_upper"),
+            herg_cardiotox_prob=herg_info.get("probability"),
+            conformal_lower=herg_info.get("conformal_lower"),
+            conformal_upper=herg_info.get("conformal_upper"),
             details=risk_analysis
         )
     except Exception as e:
@@ -418,7 +472,8 @@ def scan_prescription():
     return jsonify({
         "extracted_medications": extracted_drugs,
         "safety_analysis": safety_report,
-        "risk_analysis": risk_analysis
+        "risk_analysis": risk_analysis,
+        "qr_verification": qr_verification
     })
 
 
@@ -426,7 +481,8 @@ def scan_prescription():
 def analyze_safety():
     data = request.get_json() or {}
     medications = data.get("medications", [])
-    report = safety_engine.analyze_regimen(medications)
+    patient_context = data.get("patient_context")
+    report = safety_engine.analyze_regimen(medications, patient_context=patient_context)
     return jsonify(report)
 
 
@@ -444,6 +500,7 @@ def get_vernacular_audio():
 
 
 @app.route("/api/adherence/log", methods=["POST"])
+@require_auth()
 def log_adherence_dose():
     """
     Logs medication adherence to 21 CFR Part 11 cryptographic ledger.
@@ -647,16 +704,38 @@ def ocr_prescription():
     image_data = data.get("image_data", "")
     raw_text = data.get("raw_text", "")
 
-    # If raw_text is supplied or preset requested
+    # Real image ingestion: decode the uploaded image and run the layered OCR
+    # pipeline (Gemini Vision → Tesseract → honest no-text failure).
     if not raw_text and image_data:
-        # Check if sample/preset or extract entities
-        raw_text = "Rx Tab Combiflam (Ibuprofen 400mg + Paracetamol 325mg)\n1 tablet BD x 5 days\nDr. M. Kulkarni"
+        import base64
+        try:
+            encoded = image_data.split(",", 1)[-1] if image_data.startswith("data:") else image_data
+            image_bytes = base64.b64decode(encoded)
+            parsed = parse_image_ocr(image_bytes)
+            if not parsed.get("count"):
+                return jsonify({
+                    "status": "no_text_extracted",
+                    "extracted_drugs": [],
+                    "count": 0,
+                    "message": parsed.get("message", "No medications could be read from this image."),
+                }), 422
+            return jsonify({
+                "status": "success",
+                "raw_text": parsed.get("raw_text", ""),
+                "extracted_drugs": parsed.get("extracted_drugs", []),
+                "count": parsed.get("count", 0),
+                "ocr_engine": parsed.get("ocr_engine", "unknown"),
+                "parsed": parsed,
+            }), 200
+        except Exception as e:
+            logger.warning(f"Image OCR ingestion failed: {e}")
+            return jsonify({"status": "error", "message": "Could not decode the supplied image."}), 400
 
     if raw_text:
         parsed = extract_prescription_entities(raw_text)
         # Flatten response — expose extracted_drugs and count at root level
-        # so all frontend consumers (ScannerView, riskPipeline, ScannerStudio)
-        # can read d.extracted_drugs and d.count without nested key lookup.
+        # so all frontend consumers (ScannerView, riskPipeline) can read
+        # d.extracted_drugs and d.count without nested key lookup.
         return jsonify({
             "status": "success",
             "raw_text": raw_text,
@@ -697,6 +776,7 @@ def api_notify_risk():
 # ── Caregiver & Patient Coordination Endpoints ─────────────────────────────────
 
 @app.route("/api/patients", methods=["POST"])
+@require_auth()
 def api_create_patient():
     data = request.get_json() or {}
     name = data.get("name")
@@ -738,6 +818,7 @@ def api_get_patient(patient_id: str):
 
 
 @app.route("/api/caregivers", methods=["POST"])
+@require_auth()
 def api_create_caregiver():
     data = request.get_json() or {}
     name = data.get("name")
@@ -755,6 +836,7 @@ def api_create_caregiver():
 
 
 @app.route("/api/caregivers/link", methods=["POST"])
+@require_auth()
 def api_link_caregiver():
     data = request.get_json() or {}
     patient_id = data.get("patient_id")
@@ -781,6 +863,7 @@ def api_caregiver_patients(caregiver_id: str):
 # ── Medication Schedule & Adherence Endpoints ─────────────────────────────────
 
 @app.route("/api/schedules", methods=["POST"])
+@require_auth()
 def api_create_schedule():
     data = request.get_json() or {}
     # Accept either patient_id or user_id
@@ -836,6 +919,7 @@ def api_get_todays_schedule(patient_id: str):
 
 
 @app.route("/api/schedules/dose", methods=["POST"])
+@require_auth()
 def api_log_dose():
     data = request.get_json() or {}
     patient_id = data.get("patient_id", "patient_mrs_kulkarni_01")
@@ -982,7 +1066,7 @@ def get_medicines():
     if auth_header and auth_header.startswith("Bearer "):
         try:
             token = auth_header.split(" ")[1]
-            payload = auth_service.verify_token(token)
+            payload = decode_token(token)
             if payload:
                 user_id = payload.get("sub")
         except Exception:
@@ -1150,6 +1234,8 @@ def generate_medicine_qr():
             "patient_id": schedule.patient_id,
             "created_at": datetime.now().isoformat()
         }
+        # Clinically signed bottle payload — verification happens in /api/rx/scan.
+        qr_data["signature"] = sign_bottle_qr(qr_data)
         
         qr = qrcode.QRCode(
             version=1,

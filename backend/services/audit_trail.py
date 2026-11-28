@@ -308,7 +308,7 @@ class AuditTrailService:
                 "verified_records": verified_count,
                 "latest_record_hash": expected_prev_hash,
                 "status": "ALL_RECORDS_VERIFIED_AND_INTACT",
-                "compliance": "21 CFR Part 11 & ALCOA+ Tamper-Evident Certified"
+                "compliance": "21 CFR Part 11-aligned ALCOA+ tamper-evident prototype (not an FDA-certified device)"
             }
         finally:
             conn.close()

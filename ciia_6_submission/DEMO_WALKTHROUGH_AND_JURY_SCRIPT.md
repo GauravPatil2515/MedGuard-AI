@@ -45,13 +45,13 @@
 > *"Under the hood, our platform isn't just checking static text. It executes five validated machine learning and Graph Neural Network models:
 > 1. A **Morgan Fingerprint Random Forest** model with an ROC-AUC of 0.8627 screening for cardiac hERG potassium channel blockage (arrhythmia risks).
 > 2. Dual-Stream **GSAT Graph Neural Networks** trained on Tox21 and ClinTox benchmarks for endocrine and clinical trial toxicity.
-> 3. Conformal prediction statistical intervals providing mathematical guarantees of 95% coverage."*
+> 3. Empirically calibrated 95% intervals derived from held-out non-conformity quantiles (not prospective guarantees)."*
 
 ---
 
 ### Step 5: Caregiver Escalation & The Close (2:30 – 3:00)
 *(Trigger a simulated missed dose on the phone)*
-> *"If our patient forgets her morning Warfarin dose, our Server-Sent Event stream immediately escalates to her daughter's phone on the caregiver monitor, and cryptographically records the event in a 21 CFR Part 11 compliant audit ledger.  
+> *"If our patient forgets her morning Warfarin dose, our Server-Sent Event stream immediately escalates to her daughter's phone on the caregiver monitor, and cryptographically records the event in a 21 CFR Part 11-aligned tamper-evident audit ledger.  
 > 
 > SAFE CAP⁺ turns ordinary medicine packaging into an active guardian. Thank you, and we welcome your questions!"*
 
@@ -86,7 +86,7 @@
 
 #### Q4: "How do your Graph Neural Networks run in real time?"
 > **Answer**:  
-> *"We quantized and exported our dual-stream GNN models to optimized CPU runtimes (TorchScript/ONNX). Pairwise drug interactions are checked instantly against our deterministic symbolic matrix in < 5 milliseconds, while novel molecular fingerprints run through our Random Forest and GNN models in under 120 milliseconds."*
+> *"We export our dual-stream GNN state dictionaries to CPU-ready checkpoint files (no ONNX/TorchScript quantization). Pairwise drug interactions are checked instantly against our deterministic symbolic matrix in < 5 milliseconds, while novel molecular fingerprints run through our Random Forest and GNN models in under 120 milliseconds."*
 
 #### Q5: "What is 21 CFR Part 11 and why does it matter here?"
 > **Answer**:  

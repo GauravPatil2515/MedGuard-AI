@@ -16,7 +16,7 @@ Adverse Drug Reactions (ADRs) and polypharmacy complications are among the leadi
 1. **Physical Smart Packaging**: Uses child-resistant push-and-turn bottle caps to prevent pediatric accidental poisonings, embedded with a 1-Scan instant QR identification protocol.
 2. **Vernacular Plain-Language Guidance**: Eliminates clinical jargon and synthesizes spoken audio guides in regional Indian languages (**Marathi**, **Hindi**, and **English**) for elderly and low-literacy patients.
 3. **Multi-Target Deep Learning Toxicity Screening**: Evaluates chemical structures across Graph Neural Networks (Tox21 Dual-Stream GSAT, ClinTox GNN, BBBP GNN) and Morgan Fingerprint Random Forests (hERG cardiotoxicity ROC-AUC 0.8627) with 95% conformal prediction statistical bounds.
-4. **Caregiver Escalation & Regulatory Audit Trail**: Employs Server-Sent Events (SSE) to notify family members of missed critical doses, supported by a 21 CFR Part 11 compliant SHA-256 tamper-evident audit ledger.
+4. **Caregiver Escalation & Regulatory Audit Trail**: Employs Server-Sent Events (SSE) to notify family members of missed critical doses, supported by a 21 CFR Part 11-aligned SHA-256 tamper-evident audit ledger (research prototype, not a certified device).
 
 ---
 
@@ -59,7 +59,7 @@ MedGuard AI rejects black-box LLM hallucinations for drug safety. Instead, it co
 * **Blood-Brain Barrier Permeability GNN (`dual_stream_bbbp_s42.pt`)**:  
   Assesses whether a compound crosses into the central nervous system, alerting clinicians to delirium and neurotoxicity risks in geriatric patients.
 * **Conformal Uncertainty Calibration (`conformal_predictor.py`)**:  
-  Applies finite-sample statistical guarantees ensuring predictions have a calibrated error rate of $\le 5\%$ ($\alpha = 0.05$).
+  Computes finite-sample corrected non-conformity quantiles on a held-out molecule set ($\alpha = 0.05$) and serves empirical 95% intervals from `calibration_quantiles.json`. These are calibration bounds, not prospective clinical guarantees.
 
 ---
 
@@ -89,7 +89,7 @@ SAFE CAP⁺ translates critical clinical findings into simple vernacular speech 
 
 ## 5. Regulatory Compliance & Caregiver Coordination
 
-* **21 CFR Part 11 Audit Trail**: Every dosage intake, missed alert, and interaction warning is recorded in a cryptographically signed SHA-256 hash-chained SQLite/PostgreSQL audit database.
+* **21 CFR Part 11 Audit Trail**: Every dosage intake, missed alert, and interaction warning is recorded in a cryptographically signed SHA-256 hash-chained SQLite WAL audit database.
 * **Caregiver Escalation Stream**: Built with HTTP Server-Sent Events (SSE). If a patient fails to confirm a high-criticality medication (e.g., Warfarin 5mg or Met-XL) within 45 minutes of scheduled time, an urgent push alert escalates to family caregivers.
 
 ---

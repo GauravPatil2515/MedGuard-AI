@@ -10,7 +10,7 @@
   "cv_roc_auc": 0.8627,
   "youden_threshold": 0.6,
   "accuracy_at_threshold": 0.7954,
-  "model_path": "/home/gaurav/Desktop/gaurav code /Paper/denovo/anudrishti/results/trained_models/herg_rf_model.pkl",
-  "fingerprints_path": "/home/gaurav/Desktop/gaurav code /Paper/denovo/anudrishti/results/trained_models/herg_fingerprints.npz",
+  "model_path": "backend/models/herg_rf_model.pkl",
+  "fingerprints_path": "backend/models/calibration_data/herg_fingerprints.npz",
   "disclaimer": "hERG screen only \u2014 hypothesis generator. In vitro patch-clamp required per ICH S7B/FDA."
 }

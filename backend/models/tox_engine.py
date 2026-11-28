@@ -44,16 +44,33 @@ except ImportError:
     HAS_DUAL_STREAM = False
 
 try:
-    from conformal_predictor import DEFAULT_Q_HAT
+    from conformal_predictor import (
+        DEFAULT_Q_HAT,
+        _canonical_endpoint,
+        load_calibration_quantiles,
+    )
     HAS_CONFORMAL = True
 except ImportError:
     HAS_CONFORMAL = False
+
+    # Keep the fallback values identical to conformal_predictor.DEFAULT_Q_HAT
+    # (the previous local herg_ic50=0.28 disagreed with the shared 0.58).
     DEFAULT_Q_HAT = {
         "tox21": 0.31,
         "bbbp": 0.24,
+        "bace": 0.27,
         "clintox": 0.33,
-        "herg_ic50": 0.28
+        "clearance": 0.42,
+        "ic50": 0.55,
+        "herg_ic50": 0.58,
     }
+
+    def _canonical_endpoint(endpoint: str) -> str:
+        return str(endpoint).strip().lower()
+
+    def load_calibration_quantiles(path=None):
+        """No conformal_predictor available -> no real quantiles on disk."""
+        return None
 
 
 TOX21_TARGET_NAMES = [
@@ -147,16 +164,68 @@ class UnifiedToxEngine:
 
         self.is_initialized = True
 
-    def _conformal_bounds(self, prob: float, endpoint: str = "herg_ic50", alpha: float = 0.05) -> Dict[str, float]:
-        """Calculates 95% conformal confidence bounds using non-conformity quantiles."""
-        q_hat = DEFAULT_Q_HAT.get(endpoint, DEFAULT_Q_HAT.get("herg_ic50", 0.28))
-        margin = float(q_hat * 0.5)
-        return {
-            "lower": float(np.clip(prob - margin, 0.01, 0.99)),
-            "upper": float(np.clip(prob + margin, 0.01, 0.99)),
-            "coverage": 0.95,
-            "q_hat": q_hat
+    def _conformal_bounds(
+        self, prob: float, endpoint: str = "herg_ic50", alpha: float = 0.05
+    ) -> Dict[str, Any]:
+        """
+        Calculates (1-alpha) conformal bounds from real held-out calibration.
+
+        Quantiles are loaded once via the cached helper in conformal_predictor.
+        The endpoint-specific q_hat is used DIRECTLY as the probability margin
+        (no arbitrary 0.5 scaling). If no genuine calibration table is
+        available, the result is explicitly marked as a placeholder estimate
+        with coverage_guaranteed=False.
+        """
+        calibration = load_calibration_quantiles()
+        q_hat = None
+        source = "placeholder_estimate"
+        guaranteed = False
+        n_calib = None
+        empirical_coverage = None
+
+        if calibration:
+            file_alpha = calibration.get("alpha")
+            alpha_matches = (
+                file_alpha is None
+                or abs(float(file_alpha) - float(alpha)) < 1e-9
+            )
+            if alpha_matches:
+                key = _canonical_endpoint(endpoint)
+                endpoints = calibration.get("endpoints", {})
+                entry = endpoints.get(key) or endpoints.get(str(endpoint))
+                if isinstance(entry, dict) and entry.get("q_hat") is not None:
+                    try:
+                        q_hat = float(entry["q_hat"])
+                        n_calib = entry.get("n")
+                        empirical_coverage = entry.get("empirical_coverage")
+                        source = "calibrated_holdout"
+                        guaranteed = True
+                    except (TypeError, ValueError):
+                        q_hat = None
+
+        if q_hat is None:
+            canonical = _canonical_endpoint(endpoint)
+            q_hat = float(
+                DEFAULT_Q_HAT.get(canonical, DEFAULT_Q_HAT.get("herg_ic50", 0.58))
+            )
+
+        margin = float(q_hat)
+        result: Dict[str, Any] = {
+            "lower": float(np.clip(float(prob) - margin, 0.01, 0.99)),
+            "upper": float(np.clip(float(prob) + margin, 0.01, 0.99)),
+            "coverage": float(1.0 - float(alpha)),
+            "q_hat": q_hat,
+            "q_hat_source": source,
+            "coverage_guaranteed": guaranteed,
         }
+        if n_calib is not None:
+            result["calibration_n"] = n_calib
+        if empirical_coverage is not None:
+            result["empirical_coverage"] = empirical_coverage
+        if calibration:
+            result["calibration_version"] = calibration.get("calibration_version")
+            result["caveat"] = calibration.get("caveat")
+        return result
 
     def predict(self, smiles: str, drug_name: str = "") -> Dict[str, Any]:
         """

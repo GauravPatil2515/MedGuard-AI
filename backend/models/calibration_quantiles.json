@@ -1,0 +1,209 @@
+{
+  "alpha": 0.05,
+  "calibration_version": "v2.0.0",
+  "generated_at": "2026-11-28T17:55:20+00:00",
+  "source": "local_moleculenet_holdout",
+  "caveat": "checkpoints may have seen these molecules during training; intervals are empirical, not prospective clinical guarantees",
+  "method": "split conformal classification; nonconformity = 1 - p(true class); q_hat = quantile(scores, ceil((n+1)(1-alpha))/n)",
+  "seed": 42,
+  "holdout_fraction": 0.25,
+  "endpoint_cap": 200,
+  "endpoints": {
+    "herg_ic50": {
+      "q_hat": 0.286996,
+      "n": 164,
+      "empirical_coverage": 0.9573,
+      "mean_nonconformity": 0.112577,
+      "alpha": 0.05,
+      "endpoint_type": "classification",
+      "positive_class": "hERG active (QT liability)",
+      "model": "herg_rf_model.pkl",
+      "feature_source": "herg_fingerprints.npz",
+      "split": {
+        "seed": 42,
+        "holdout_fraction": 0.25,
+        "cap": 200
+      }
+    },
+    "tox21": {
+      "q_hat": 0.917823,
+      "n": 1941,
+      "empirical_coverage": 0.9845,
+      "mean_nonconformity": 0.161125,
+      "alpha": 0.05,
+      "positive_class": "NR-ER == 1",
+      "endpoint_type": "classification",
+      "primary_task": "NR-ER",
+      "q_hat_policy": "conservative max over tasks; per-task q_hat in 'tasks'",
+      "model": "dual_stream_tox21_s42.pt",
+      "feature_source": "tox21.csv",
+      "split": {
+        "seed": 42,
+        "holdout_fraction": 0.25,
+        "cap": 200
+      },
+      "tasks": {
+        "NR-AR": {
+          "q_hat": 0.141924,
+          "n": 185,
+          "empirical_coverage": 0.9568,
+          "mean_nonconformity": 0.0471,
+          "alpha": 0.05,
+          "positive_class": "NR-AR == 1"
+        },
+        "NR-AR-LBD": {
+          "q_hat": 0.176054,
+          "n": 174,
+          "empirical_coverage": 0.9598,
+          "mean_nonconformity": 0.03698,
+          "alpha": 0.05,
+          "positive_class": "NR-AR-LBD == 1"
+        },
+        "NR-AhR": {
+          "q_hat": 0.849167,
+          "n": 163,
+          "empirical_coverage": 0.9571,
+          "mean_nonconformity": 0.118716,
+          "alpha": 0.05,
+          "positive_class": "NR-AhR == 1"
+        },
+        "NR-Aromatase": {
+          "q_hat": 0.258334,
+          "n": 142,
+          "empirical_coverage": 0.9577,
+          "mean_nonconformity": 0.038345,
+          "alpha": 0.05,
+          "positive_class": "NR-Aromatase == 1"
+        },
+        "NR-ER": {
+          "q_hat": 0.917823,
+          "n": 157,
+          "empirical_coverage": 0.9618,
+          "mean_nonconformity": 0.161125,
+          "alpha": 0.05,
+          "positive_class": "NR-ER == 1"
+        },
+        "NR-ER-LBD": {
+          "q_hat": 0.143404,
+          "n": 175,
+          "empirical_coverage": 0.96,
+          "mean_nonconformity": 0.039449,
+          "alpha": 0.05,
+          "positive_class": "NR-ER-LBD == 1"
+        },
+        "NR-PPAR-gamma": {
+          "q_hat": 0.111111,
+          "n": 155,
+          "empirical_coverage": 0.9613,
+          "mean_nonconformity": 0.027308,
+          "alpha": 0.05,
+          "positive_class": "NR-PPAR-gamma == 1"
+        },
+        "SR-ARE": {
+          "q_hat": 0.833065,
+          "n": 134,
+          "empirical_coverage": 0.9627,
+          "mean_nonconformity": 0.177435,
+          "alpha": 0.05,
+          "positive_class": "SR-ARE == 1"
+        },
+        "SR-ATAD5": {
+          "q_hat": 0.262432,
+          "n": 180,
+          "empirical_coverage": 0.9556,
+          "mean_nonconformity": 0.044774,
+          "alpha": 0.05,
+          "positive_class": "SR-ATAD5 == 1"
+        },
+        "SR-HSE": {
+          "q_hat": 0.679763,
+          "n": 161,
+          "empirical_coverage": 0.9565,
+          "mean_nonconformity": 0.092178,
+          "alpha": 0.05,
+          "positive_class": "SR-HSE == 1"
+        },
+        "SR-MMP": {
+          "q_hat": 0.666182,
+          "n": 141,
+          "empirical_coverage": 0.9574,
+          "mean_nonconformity": 0.130452,
+          "alpha": 0.05,
+          "positive_class": "SR-MMP == 1"
+        },
+        "SR-p53": {
+          "q_hat": 0.753277,
+          "n": 174,
+          "empirical_coverage": 0.9598,
+          "mean_nonconformity": 0.10118,
+          "alpha": 0.05,
+          "positive_class": "SR-p53 == 1"
+        }
+      }
+    },
+    "clintox": {
+      "q_hat": 0.495824,
+      "n": 400,
+      "empirical_coverage": 0.9575,
+      "mean_nonconformity": 0.111456,
+      "alpha": 0.05,
+      "positive_class": "CT_TOX == 1",
+      "endpoint_type": "classification",
+      "primary_task": "CT_TOX",
+      "q_hat_policy": "conservative max over tasks; per-task q_hat in 'tasks'",
+      "model": "dual_stream_clintox_s42.pt",
+      "feature_source": "clintox.csv",
+      "split": {
+        "seed": 42,
+        "holdout_fraction": 0.25,
+        "cap": 200
+      },
+      "tasks": {
+        "FDA_APPROVED": {
+          "q_hat": 0.491911,
+          "n": 200,
+          "empirical_coverage": 0.955,
+          "mean_nonconformity": 0.088858,
+          "alpha": 0.05,
+          "positive_class": "FDA_APPROVED == 1"
+        },
+        "CT_TOX": {
+          "q_hat": 0.495824,
+          "n": 200,
+          "empirical_coverage": 0.955,
+          "mean_nonconformity": 0.111456,
+          "alpha": 0.05,
+          "positive_class": "CT_TOX == 1"
+        }
+      }
+    },
+    "bbbp": {
+      "q_hat": 0.313669,
+      "n": 200,
+      "empirical_coverage": 0.955,
+      "mean_nonconformity": 0.046539,
+      "alpha": 0.05,
+      "positive_class": "p_np == 1",
+      "endpoint_type": "classification",
+      "primary_task": "p_np",
+      "q_hat_policy": "conservative max over tasks; per-task q_hat in 'tasks'",
+      "model": "dual_stream_bbbp_s42.pt",
+      "feature_source": "bbbp.csv",
+      "split": {
+        "seed": 42,
+        "holdout_fraction": 0.25,
+        "cap": 200
+      },
+      "tasks": {
+        "p_np": {
+          "q_hat": 0.313669,
+          "n": 200,
+          "empirical_coverage": 0.955,
+          "mean_nonconformity": 0.046539,
+          "alpha": 0.05,
+          "positive_class": "p_np == 1"
+        }
+      }
+    }
+  }
+}

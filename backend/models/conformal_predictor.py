@@ -20,6 +20,7 @@ values need real calibration.
 import hashlib
 import json
 import os
+from functools import lru_cache
 import numpy as np
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -69,6 +70,55 @@ _ENDPOINT_ALIASES = {
 
 def _canonical_endpoint(endpoint: str) -> str:
     return _ENDPOINT_ALIASES.get(str(endpoint).strip().lower(), str(endpoint).strip().lower())
+
+
+# Path to the shipped, genuinely calibrated (real holdout) quantile table.
+# Placeholder warnings for DEFAULT_Q_HAT above remain intentionally in place:
+# presence of this file is the only signal that a real q_hat was computed.
+CALIBRATION_QUANTILES_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "calibration_quantiles.json"
+)
+
+
+@lru_cache(maxsize=4)
+def load_calibration_quantiles(path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Load the shipped calibration_quantiles.json (cached), or return None.
+
+    The returned object has an ``endpoints`` mapping with per-endpoint
+    ``q_hat`` / ``n`` / ``empirical_coverage`` values. It is produced by
+    ``scripts/calibrate_conformal.py`` from real held-out labelled molecules.
+    """
+    target = path or CALIBRATION_QUANTILES_PATH
+    if not os.path.exists(target):
+        return None
+    try:
+        with open(target, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict) or not isinstance(data.get("endpoints"), dict):
+            return None
+        return data
+    except Exception as exc:  # pragma: no cover - corrupt file guard
+        logger = __import__("logging").getLogger("medguard.conformal_predictor")
+        logger.warning(f"Could not load calibration quantiles from {target}: {exc}")
+        return None
+
+
+def calibrated_q_hat_map(data: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
+    """Flatten a calibration file to canonical endpoint -> q_hat mapping.
+
+    Uses the endpoint-level q_hat (for multi-task endpoints this is the
+    conservative maximum over the per-task q_hat values).
+    """
+    if data is None:
+        data = load_calibration_quantiles()
+    if not data:
+        return {}
+    result: Dict[str, float] = {}
+    for endpoint, info in data.get("endpoints", {}).items():
+        if not isinstance(info, dict) or info.get("q_hat") is None:
+            continue
+        result[_canonical_endpoint(endpoint)] = float(info["q_hat"])
+    return result
 
 
 class ConformalPredictor:

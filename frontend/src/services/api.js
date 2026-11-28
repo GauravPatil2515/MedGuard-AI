@@ -9,6 +9,14 @@ import { handleEdgeFallback } from './edgeFallback';
 
 const API_BASE = getApiBase();
 
+// Attach provenance only to plain object payloads; arrays and class instances pass through untouched.
+function withSource(value, source) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  return { ...value, source };
+}
+
 class ApiService {
   constructor() {
     this.accessToken = null;
@@ -69,7 +77,7 @@ class ApiService {
       if (refreshed) {
         headers['Authorization'] = `Bearer ${this.accessToken}`;
         const retryRes = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
-        if (retryRes.ok) return retryRes.json();
+        if (retryRes.ok) return withSource(await retryRes.json(), 'backend_ml');
       } else {
         this.clearTokens();
         window.location.href = '/login';
@@ -88,7 +96,7 @@ class ApiService {
       throw new Error(error.error || `HTTP ${response.status}`);
     }
 
-    return response.json();
+    return withSource(await response.json(), 'backend_ml');
   }
 
   async refreshAccessToken() {

@@ -10,7 +10,10 @@ Models:
 - MedicationSchedule (Dose times & Criticality)
 - DoseEvent (Adherence verification)
 - SafetyAssessment (DDI + hERG ML results)
-- AuditRecord (21 CFR Part 11 append-only ledger)
+
+NOTE: The append-only regulatory ledger is owned exclusively by
+``services/audit_trail.py`` (SQLite WAL + hash-chained audit_records table).
+No ORM AuditRecord model is defined here to avoid a conflicting second schema.
 """
 
 import os
@@ -175,22 +178,6 @@ class SafetyAssessment(Base):
 
     # Relationships
     patient = relationship("Patient", back_populates="safety_assessments")
-
-
-class AuditRecord(Base):
-    """21 CFR Part 11 Append-Only Hash-Chained Regulatory Audit Ledger"""
-    __tablename__ = "audit_records"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    record_id = Column(String(36), unique=True, default=lambda: str(uuid.uuid4()), index=True)
-    timestamp = Column(String(35), nullable=False)  # ISO 8601 UTC
-    event_type = Column(String(100), nullable=False, index=True)
-    user_id = Column(String(100), nullable=False)
-    patient_id = Column(String(36), nullable=True)
-    action_data = Column(Text, nullable=False)
-    prev_hash = Column(String(64), nullable=False)
-    record_hash = Column(String(64), nullable=False)
-    signature = Column(String(64), nullable=False)  # HMAC-SHA256 signature
 
 
 def get_db_engine(db_url: Optional[str] = None):

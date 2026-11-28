@@ -5,11 +5,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -d "${SCRIPT_DIR}/code/backend" ]; then
-    PROJECT_ROOT="${SCRIPT_DIR}/code"
-else
-    PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-fi
+# Always run the live repository root. The old ciia_6_submission/code/ snapshot
+# was removed because it drifted from the maintained backend/frontend trees.
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 echo "======================================================================"
 echo "🛡️  SAFE CAP⁺ / MedGuard AI — CIIA-6 Demonstration Environment"

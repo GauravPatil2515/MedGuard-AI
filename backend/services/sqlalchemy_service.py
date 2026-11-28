@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, and_, or_
 from models.db_models import (
     Base, User, Patient, Caregiver, PatientCaregiverLink,
-    MedicationSchedule, DoseEvent, SafetyAssessment, AuditRecord,
+    MedicationSchedule, DoseEvent, SafetyAssessment,
     UserRole, CriticalityLevel, DoseStatus, get_db_engine
 )
 
@@ -565,74 +565,15 @@ def get_patient_safety_assessments(patient_id: Optional[str] = None, limit: int 
         session.close()
 
 # =============================================================================
-# Audit Record Operations (21 CFR Part 11)
+# Audit Record Operations
 # =============================================================================
-
-def log_audit_event(
-    event_type: str,
-    user_id: str,
-    action_data: Dict,
-    patient_id: Optional[str] = None
-) -> AuditRecord:
-    session = get_session()
-    try:
-        # Get previous record's hash
-        last_record = session.query(AuditRecord).order_by(AuditRecord.id.desc()).first()
-        prev_hash = last_record.record_hash if last_record else "0" * 64
-        
-        # Create hash chain
-        import hashlib
-        import hmac
-        timestamp = datetime.now().isoformat()
-        payload = f"{prev_hash}{timestamp}{event_type}{json.dumps(action_data, sort_keys=True)}{user_id}"
-        record_hash = hashlib.sha256(payload.encode()).hexdigest()
-        
-        # HMAC signature
-        audit_secret = os.getenv("PHARMAGUARD_AUDIT_SECRET", "audit_secret_key_2026")
-        signature = hmac.new(audit_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        
-        record = AuditRecord(
-            record_id=_uid(),
-            timestamp=timestamp,
-            event_type=event_type,
-            user_id=user_id,
-            patient_id=patient_id,
-            action_data=json.dumps(action_data),
-            prev_hash=prev_hash,
-            record_hash=record_hash,
-            signature=signature
-        )
-        session.add(record)
-        session.commit()
-        session.refresh(record)
-        return record
-    finally:
-        session.close()
-
-def get_audit_trail(limit: int = 50) -> Dict:
-    session = get_session()
-    try:
-        records = session.query(AuditRecord).order_by(AuditRecord.id.desc()).limit(limit).all()
-        total = session.query(func.count(AuditRecord.id)).scalar()
-        
-        return {
-            "total_records": total,
-            "genesis_hash": "0" * 64,
-            "records": [{
-                "id": r.id,
-                "record_id": r.record_id,
-                "timestamp": r.timestamp,
-                "event_type": r.event_type,
-                "user_id": r.user_id,
-                "patient_id": r.patient_id,
-                "action_data": json.loads(r.action_data) if r.action_data else {},
-                "prev_hash": r.prev_hash,
-                "record_hash": r.record_hash,
-                "signature": r.signature
-            } for r in records]
-        }
-    finally:
-        session.close()
+#
+# The append-only 21 CFR Part 11 ledger has exactly one owner:
+# ``services/audit_trail.py::AuditTrailService``.  All writes, queries and
+# integrity verification go through that service against the SQLite WAL
+# table ``audit_records`` in ``backend/medguard_audit.db``.  The former
+# conflicting ORM implementation was removed to prevent two schemas and two
+# HMAC secrets from writing to the same database.
 
 # =============================================================================
 # Demo Data Seeding

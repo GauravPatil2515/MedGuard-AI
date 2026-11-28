@@ -1,7 +1,7 @@
 # MedGuard AI / SAFE CAP⁺ — Production System Architecture Specification
 
 ## 1. System Overview & Core Capabilities
-**MedGuard AI** is a regulatory-grade, neuro-symbolic clinical medication safety and adherence platform with 21 CFR Part 11 compliant audit logging, molecular cardiotoxicity screening, and real-time caregiver coordination.
+**MedGuard AI** is a neuro-symbolic clinical medication safety and adherence platform with 21 CFR Part 11-aligned tamper-evident audit logging, molecular cardiotoxicity screening, and real-time caregiver coordination. It is a research prototype, not an FDA-certified device.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -28,7 +28,7 @@
 │   - Neuro-Symbolic Multi-Drug Safety Engine:                           │
 │       • Tier 1: Symbolic Knowledge Base (DDI, Contraindications)       │
 │       • Tier 2: Molecular ML/GNN (hERG RF, Tox21, ClinTox, BBBP)      │
-│       • Tier 3: Inductive 95% Conformal Confidence Intervals           │
+│       • Tier 3: Holdout-calibrated 95% Confidence Intervals             │
 │   - Vernacular TTS Dispatcher (gTTS / Neural Speech Engine)            │
 │   - Real-Time Dispatcher (SSE + WebSocket Push Fallback)               │
 │   - 21 CFR Part 11 Tamper-Evident Ledger (SHA-256 Hash Chaining, HMAC) │
@@ -47,7 +47,8 @@
 
 ## 2. Database Architecture
 
-### Primary RDBMS: PostgreSQL 16 (SQLAlchemy 2.0 ORM)
+### Primary RDBMS: SQLAlchemy 2.0 ORM (SQLite WAL by default; PostgreSQL 16 optional via DATABASE_URL)
+> Deployment note: the current runtime ships and verifies against `backend/medguard_audit.db` (SQLite WAL). PostgreSQL and Redis are declared in `docker-compose.yml` but are not required for the local exhibition.
 - `users`: Core identity table (patient, caregiver, clinician, admin).
 - `patients`: Clinical profiles, age, medical conditions, emergency contacts, language preferences.
 - `caregivers`: Contact details, relationship types, notification dispatch channels.
@@ -57,7 +58,8 @@
 - `safety_assessments`: Computed interaction scores, hERG cardiotoxicity probabilities, conformal prediction intervals, flagged drug pairs.
 - `audit_records`: 21 CFR Part 11 immutable append-only ledger with sequential SHA-256 hash chaining and HMAC-SHA256 signatures.
 
-### Fast Cache & Real-Time Bus: Redis 7
+### Optional Cache / Pub-Sub: Redis 7
+> Redis is not currently wired into the Flask app; caregiver fan-out uses in-process SSE queues plus Firebase RTDB.
 - Token blocklist & rate limit counters.
 - Prescription analysis cache (keyed by sorted drug set hash to avoid redundant molecular forward passes).
 - Pub/Sub channels (`caregiver:alerts:<patient_id>`) for real-time SSE dispatch across multiple backend worker processes.
@@ -83,8 +85,8 @@
 2. **Tier 2 (hERG & Toxicological ML)**:
    - Random Forest trained on 655 ChEMBL molecules predicting hERG potassium channel blockade (ROC-AUC 0.8627).
    - Dual-Stream GNNs evaluating Tox21 (12 cellular stress/nuclear receptor pathways), ClinTox (clinical trial toxicity), and BBBP.
-3. **Tier 3 (Conformal Prediction)**:
-   - Computes non-conformity scores and outputs calibrated 95% Confidence Intervals for provable safety bounds.
+3. **Tier 3 (Empirical Calibration)**:
+   - Computes non-conformity scores on a held-out molecule set, stores finite-sample corrected q̂ values in `backend/models/calibration_quantiles.json`, and serves empirical 95% Confidence Intervals (not prospective guarantees).
 
 ---
 

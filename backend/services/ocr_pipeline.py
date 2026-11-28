@@ -177,9 +177,17 @@ def parse_image_ocr(image_bytes: bytes) -> Dict[str, Any]:
         except Exception as e:
             logger.error(f"Tesseract OCR failed: {e}")
 
-    # 3. Fallback simulation for dev/test when tesseract binary is not installed
-    sample_text = "Rx\nTab Warfarin 5mg OD\nTab Combiflam 400mg SOS\nTab Metformin 500mg BD\nTab Atorvastatin 40mg HS"
-    res = extract_prescription_entities(sample_text)
-    res["ocr_engine"] = "MedGuard Heuristic Engine (Fallback)"
-    return res
+    # 3. Honest failure — never fabricate a plausible prescription from a
+    #    failed OCR pass. Clinical safety requires a human to retry or type it.
+    return {
+        "status": "no_text_extracted",
+        "raw_text": "",
+        "extracted_drugs": [],
+        "count": 0,
+        "ocr_engine": "Unavailable",
+        "message": (
+            "No OCR engine produced text. Re-capture the image in better light "
+            "or enter the prescription text manually. No medications were inferred."
+        ),
+    }
 

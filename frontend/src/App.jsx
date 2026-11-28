@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 
 // Auth Context
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { useAuth } from './context/AuthContext';
 
 // Unified UI System Components
 import AppHeader from './components/ui/AppHeader';
@@ -34,6 +34,13 @@ import { subscribeToCaregiverAlerts } from './lib/firebase';
 import { api } from './services/api';
 
 const API_BASE = getApiBase();
+
+// Hardcoded fallback used when a QR preset cannot be fetched from a remote backend.
+const QR_PRESET_FALLBACK = {
+  patient_name: "Mrs. Sumitra Kulkarni",
+  age: 68,
+  diagnosis: "Post-CABG • Atrial Fibrillation"
+};
 
 // Protected Route Component
 function ProtectedRoute({ children, allowedRoles }) {
@@ -137,11 +144,7 @@ function AppContent() {
   const [loadingRecord, setLoadingRecord] = useState(true);
 
   // Patient Demographic Metadata
-  const [patientData, setPatientData] = useState({
-    patient_name: "Mrs. Sumitra Kulkarni",
-    age: 68,
-    diagnosis: "Post-CABG • Atrial Fibrillation"
-  });
+  const [patientData, setPatientData] = useState({ ...QR_PRESET_FALLBACK });
 
   // Check URL for role parameter on load
   useEffect(() => {
@@ -149,6 +152,50 @@ function AppContent() {
     const roleParam = urlParams.get('role');
     // Note: Role switching now happens via login, not URL param
   }, []);
+
+  // QR deep links: ?rx=<id> loads the cardiac preset and opens medications,
+  // ?audit=<id> opens the 21 CFR Part 11 audit ledger. No auth is required here.
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const rxParam = urlParams.get('rx');
+    const auditParam = urlParams.get('audit');
+
+    if (auditParam) {
+      setIsAuditModalOpen(true);
+    }
+
+    if (rxParam) {
+      const applyPreset = (preset = QR_PRESET_FALLBACK) => {
+        setPatientData({
+          patient_name: preset.patient_name || QR_PRESET_FALLBACK.patient_name,
+          age: preset.age || QR_PRESET_FALLBACK.age,
+          diagnosis: preset.diagnosis || QR_PRESET_FALLBACK.diagnosis
+        });
+      };
+
+      const loadRxPreset = async () => {
+        if (hasRemoteBackend()) {
+          try {
+            const res = await fetch(`${API_BASE}/rx/preset/mrs_kulkarni_cardiac`);
+            if (res.ok) {
+              const data = await res.json();
+              applyPreset(data?.prescription);
+            } else {
+              applyPreset();
+            }
+          } catch (err) {
+            console.warn("QR preset sync notice:", err.message);
+            applyPreset();
+          }
+        } else {
+          applyPreset();
+        }
+        navigate('/medications');
+      };
+
+      loadRxPreset();
+    }
+  }, [navigate]);
 
   // 1. Initial Load: Load local encrypted record and sync backend if available
   useEffect(() => {
@@ -511,9 +558,5 @@ function AppContent() {
 }
 
 export default function App() {
-  return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
-  );
+  return <AppContent />;
 }

@@ -57,6 +57,13 @@ const VERNACULAR_WARNINGS = {
   },
 };
 
+// Provenance is only added to plain objects so array and special payloads stay intact.
+function isPlainObject(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 async function sha256Hex(input) {
   try {
     if (typeof crypto !== 'undefined' && crypto.subtle) {
@@ -227,7 +234,7 @@ function computeAdherenceSummary(record) {
   };
 }
 
-export async function handleEdgeFallback(endpoint, options = {}) {
+async function handleEdgeFallbackInternal(endpoint, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const [rawPath, queryStr] = endpoint.split('?');
   const path = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -494,7 +501,7 @@ export async function handleEdgeFallback(endpoint, options = {}) {
 
   if (path === '/medicines/generate-qr' && method === 'POST') {
     const medId = body.medicine_id;
-    const { medicines } = await handleEdgeFallback('/medicines', { method: 'GET' });
+    const { medicines } = await handleEdgeFallbackInternal('/medicines', { method: 'GET' });
     const found = medicines.find((m) => String(m.id) === String(medId)) || {
       id: medId,
       name: 'Prescribed Medicine',
@@ -652,4 +659,13 @@ export async function handleEdgeFallback(endpoint, options = {}) {
   }
 
   throw new Error(`Endpoint ${path} unavailable offline`);
+}
+
+/**
+ * Public entry point: every successful offline response is tagged with its
+ * provenance so the UI never presents rule-based fallback scores as live ML.
+ */
+export async function handleEdgeFallback(endpoint, options = {}) {
+  const result = await handleEdgeFallbackInternal(endpoint, options);
+  return isPlainObject(result) ? { ...result, source: 'offline_fallback' } : result;
 }

@@ -71,7 +71,7 @@
     }
     .content-grid {
       display: grid;
-      grid-template-columns: 1fr 75px;
+      grid-template-columns: 1fr 78px;
       gap: 8px;
       align-items: center;
       margin: 4px 0;
@@ -97,13 +97,14 @@
       align-items: center;
       text-align: center;
     }
-    .qr-svg {
-      width: 70px;
-      height: 70px;
+    .qr-img {
+      width: 58px;
+      height: 58px;
       background: #ffffff;
       border: 1px solid #cbd5e1;
       border-radius: 4px;
       padding: 2px;
+      image-rendering: pixelated;
     }
     .qr-caption {
       font-size: 7.5px;
@@ -170,46 +171,11 @@
       </div>
 
       <div class="qr-container">
-        <!-- SVG QR Mockup representing preset scan -->
-        <svg class="qr-svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-          <!-- Outer border -->
-          <rect width="100" height="100" fill="#fff" />
-          <!-- Top Left Finder Pattern -->
-          <rect x="5" y="5" width="28" height="28" fill="#0e7490" />
-          <rect x="9" y="9" width="20" height="20" fill="#fff" />
-          <rect x="13" y="13" width="12" height="12" fill="#0e7490" />
-          <!-- Top Right Finder Pattern -->
-          <rect x="67" y="5" width="28" height="28" fill="#0e7490" />
-          <rect x="71" y="9" width="20" height="20" fill="#fff" />
-          <rect x="75" y="13" width="12" height="12" fill="#0e7490" />
-          <!-- Bottom Left Finder Pattern -->
-          <rect x="5" y="67" width="28" height="28" fill="#0e7490" />
-          <rect x="9" y="71" width="20" height="20" fill="#fff" />
-          <rect x="13" y="75" width="12" height="12" fill="#0e7490" />
-          <!-- Data Elements -->
-          <rect x="38" y="10" width="8" height="8" fill="#0e7490" />
-          <rect x="50" y="15" width="8" height="8" fill="#0e7490" />
-          <rect x="38" y="25" width="6" height="6" fill="#0e7490" />
-          <rect x="48" y="25" width="10" height="6" fill="#0e7490" />
-          <rect x="10" y="38" width="8" height="8" fill="#0e7490" />
-          <rect x="22" y="42" width="6" height="8" fill="#0e7490" />
-          <rect x="35" y="38" width="12" height="12" fill="#0e7490" />
-          <rect x="52" y="38" width="8" height="6" fill="#0e7490" />
-          <rect x="65" y="40" width="12" height="8" fill="#0e7490" />
-          <rect x="82" y="38" width="8" height="12" fill="#0e7490" />
-          <rect x="38" y="55" width="8" height="8" fill="#0e7490" />
-          <rect x="50" y="52" width="10" height="10" fill="#0e7490" />
-          <rect x="65" y="54" width="8" height="8" fill="#0e7490" />
-          <rect x="78" y="55" width="12" height="8" fill="#0e7490" />
-          <rect x="38" y="70" width="8" height="12" fill="#0e7490" />
-          <rect x="50" y="68" width="8" height="8" fill="#0e7490" />
-          <rect x="62" y="70" width="10" height="10" fill="#0e7490" />
-          <rect x="78" y="72" width="12" height="8" fill="#0e7490" />
-          <rect x="45" y="82" width="15" height="8" fill="#0e7490" />
-          <rect x="65" y="85" width="8" height="6" fill="#0e7490" />
-          <rect x="80" y="85" width="10" height="6" fill="#0e7490" />
-        </svg>
-        <div class="qr-caption">1-SCAN ONBOARDING</div>
+        <!-- Real, scannable high-density QR codes (error correction H) -->
+        <img class="qr-img" alt="Scan to open patient medication profile" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKwAAACsCAIAAABpU9CPAAAExElEQVR4nO3dQW4cOwxFUSXIPEv9o6wioyw1K3CmFQOqkBZftYF/7swNlUrufqAoiaS+vL29Lfy/+frqAeD1EAGIAGt9u/7x/cev8Rf8/vnfP9tc33ttv/s88eyO7rOJ/zf9u7AEIAIQAdY7n+BKZW7bMTWHTc3xlWd3761w4gd0+0n8LiwBiABEgHXjE1w5WU936a6/p/yDbvuT/YOp73OqH5YARAAiwCr6BAlO5uYr3bV1d84+2dtP7DckYAlABCACrId9gu7++Uk8wa5N5fPu2CokYgKmYAlABCACrKJPMLV+Te+3V947tU+QeFeXqd+FJQARgAiwbnyCxLp2ap8g8XmXKV8hkSvRhSUAEYAIsN75BK86z37SD0iM88pUnMTuvQlYAhABiABrrS+VmkXdc/fE+nsq3+/k2amzgxMSfg9LACIAEWDd1CxKzKlpTubLRG2iyti67SvPdvdOWAIQAYgAKxRjeBLHd9L+yZqGU3snCX+l2w9LACIAEWAV4wkSOXvpPfaT9fSuTbfPK1M1iCp0v3+WAEQAIsB6F09wcn7fZcpvSNQH3JHOC5iKpej2yRKACEAEWIe5iIl4wMq6/KR2YSJOcKq20m4MXbrjZwlABCACrJuzg5P1bjpW4FX3Nz75/XTbyzvAEUQAIsAHYgyn4vAT8fPd/k/GdqUytqlYje4+hzuQUIIIQAS4yUWsfF5pM+UrJO4+mMr1T9dNmjqP2MESgAhABFg3MYYnJNbEibl2quZx4k6ESvup74QlABGACLCKPsFUnYBKm8Q8veNVc//Uun+qT5YARAAiwCrWNk7w5H0/Uz7Hk/UZ0zWUrrAEIAIQAdZgfYJEHGKXqZjEdD2Aqb2QqfeyBCACEAHWB+oYps8LdkzVL0rE+Z8w5Vt0+7/CEoAIQARYxZpFU3mAiTV0ovZf+l3d/ZKpWELxBNhCBCAC3PgEiVp+XRL7AYnx7Ejch7SjWxfS2QH+gghABPhALuKr5rnKeNK5AF0+W/6kfQJsIQIQAUJ3Jadr8E3t7Z/cO5C4ByGBGEOUIAIQAW5yERMxAd3+K+2nnq30+apay1P7AXwCbCECEAFuahtXzqS7z175DLX8KnNndy6f+n+n+pR3gBJEACLA4dlBIv9+ar5P1yZKxE8k8gx3/V9hCUAEIAKs0F3JibX7yXt3PJlPmKijPFV/iSUAEYAIsIp1DKfOy6diBrv9V96Vfm+FRC3nCiwBiABEgFWsYzi1Zq2Qrg2ciEuY2lPZfd71ydQ2RhsiABHgA3UMp+Lanpx3dzwZl9DtZ6oWU+V7ZglABCACrIfvRTw5I3jyfoSpmMoKJ7GKU/EQLAGIAESAdZOLOEU6hn+qplD32coYdn2e+A2J75MlABGACLAO70rekTgXSMcnVt77GeoOXZnad2EJQAQgAqxifYInY+93fVbiG6b6vDI173bH82TuIksAIgARYBV9gim682t3bz+RO3ASl5DIR7hyMh77BPgLIgAR4GGfYMfU+X237nKl/6kcinQewUmeCEsAIgARYIXuRTzp5+TOhanxTPX/qvoKlTFcYQlABCACrJsYwylO8vpO3jUVK3DSfseTeQ18ApQgAhABHq5PgM8JSwAiABFgrfUHnki1FThqDlsAAAAASUVORK5CYII=" />
+        <div class="qr-caption">1-SCAN Rx · MG-2026-8841</div>
+        <img class="qr-img" alt="Scan to verify 21 CFR Part 11 audit ledger" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKwAAACsCAIAAABpU9CPAAAEyElEQVR4nO3dQY4bOQyFYSbIfo6aVU4xqzlqTtCzLTSgCmmS1Qby/bs2VJLcfqCoEkl9+/j4CPzdfP/qCeDrIQIQASJ+XP/459d/4wP8/vfnH9tkxj31c30206bD1ByubU5zy7TpcO2fJQARgAgQn3yCK5m1/ERmDauukaf2HT/gNO7Uepzps/p/3vhdWAIQAYgAceMTXOns46v9d/yDJz/P0Bkrw9TvwhKACEAEiKRPsEHHhzg9W11rq/5HZg4nOt93G5YARAAiQDzsE2zvlafiCaoxENvvA7ZhCUAEIAJE0ieYWsM6+/vr5xsxd1c66/p2bOBprA4sAYgARIC48Qk21rN3iAPYiBvo+ApVn2Pjd2EJQAQgAkTEtyfrE7xzjN52fN/G+cUULAGIAESASPoE1Ti7qTzAjTlUawNszKHDRowCSwAiABEgbmoWTeUFTO2nO7EFUzWCOjWLNmoeZNpkfAiWAEQAIkA08w426vlU23dqCJ7aZJhqP/XdM5zGYglABCACxCefYOP8/qtq927nH1bbdNb+6hyqvhFLACIAESCSZwfvdqdAtb7Qqc1G3aTOnn7D9zr1f4UlABGACBDNGMMT22cBmT6rc9vIX9iOzZyaA0sAIgARIJbqE0zFCmTmc7oPaSMW78TGPYed9lVYAhABiADxQh3DJ+9DyvRZjfmvjltl+39V7dMdSEhBBCACfDo76KyLT9YT3MjRn4rtv7JdQ0l9AoxBBCACLPkEHbb9g6n+q2z7QB3/gCUAEYAIEC/UJ9i+M7Azh42z/8zn2zkXpzZTtRlYAhABiABxU5/gysY9BZlnO31u1Djazomotu/4N1dYAhABiABxc3awkVv/5Lv9jZiDE+9W10FtY5QhAhABku8JnowfvJJ5djtu8cSGb3Hqf/u7sAQgAhAB4qaO4ZVqbtt2rcDqnns7jiHDaQ5T5ykZxBPgCBGACHBTx3CqNl+V7Xo+2zWFOrUQtnMgnR3gCBGACJDMRXzyjHxjL159NsOT8YnV/jPzvMISgAhABIhmfYKNvMTOsxs1jrbzDDdqHlSfZQlABCACxE19gql3A1PxB1P3A031eepnI5/z1M/UHUssAYgARIB4+L6DjVzHjXjGjXV3Kuei2qe8A6QgAhABXqhZtJ13MHUeP+V/nPrciBPciIEQT4AURAAiwAt3JXf2r9s5/Z2z+SdjA690/LApH44lABGACBA39Qm+qh5RlancyI2ayp35ZPqcGoslABGACBA39QlObOfud9iI48s8+84xmGobIwURgAjQrFm0HXtYnU9m3HeoXTiV31hFHUMcIQIQAV54T9Dh3db1jXjGKhtxlNX2LAGIAESASN530GEjPzDTJvP51BlHx+fYiL2onlOwBCACEAEiWbOoypM1kqfiHDNU19p3iDnI1HJgCUAEIAJEsmbRVB58tf+pmMSNO5yq6/2T9y94T4AyRAAiQNInmKK6p+/ca1Ddu2/nRmbmcGqTGavzToUlABGACBAP+wRXnsxfmKr/kxnrxJT/0fGT3HeAI0QAIsAL9x102Hg/P3W/0dS7+qk5b8QoODvAESIAEeCF2sZTTO2Vr0zlOFTH3ehzI0bhBEsAIgARIB6uT4D3hCUAEYAIEBH/A5cSwgRvO/81AAAAAElFTkSuQmCC" />
+        <div class="qr-caption">LEDGER VERIFY</div>
       </div>
     </div>
 

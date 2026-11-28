@@ -39,3 +39,8 @@ build/
 *.out
 # Firebase cache
 .firebase/
+
+# Stray downloaded PostScript docs (accidental artifacts, not source)
+/joblib
+/np
+/torch

@@ -26,8 +26,56 @@ export function createMedicineQRData(medicine) {
     storage: medicine.storage,
     sideEffects: medicine.sideEffects,
     interactions: medicine.interactions || [],
+    signature: medicine.signature ?? null,
     createdAt: new Date().toISOString()
   };
+}
+
+/**
+ * Ask the backend to sign a medicine QR code. Falls back to a locally
+ * generated, unsigned QR when the backend is unreachable or unavailable.
+ * @returns {Promise<{qr_code: string, qr_data: object, source?: string}>}
+ */
+export async function generateSignedQRCode(medicine, apiBase) {
+  const buildFallback = async () => {
+    const qrData = createMedicineQRData(medicine || {});
+    return {
+      qr_code: await generateQRCodeDataURL(qrData),
+      qr_data: qrData,
+      source: 'offline_fallback',
+    };
+  };
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('access_token') : null;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Storage may be unavailable (private mode); continue unsigned.
+    }
+
+    const base = String(apiBase || '').replace(/\/+$/, '');
+    const response = await fetch(`${base}/medicines/generate-qr`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        medicine_id: medicine?.id ?? medicine?.medicine_id ?? null,
+      }),
+    });
+
+    if (!response.ok) return buildFallback();
+    const data = await response.json();
+    if (!data?.qr_code) return buildFallback();
+
+    return {
+      qr_code: data.qr_code,
+      qr_data: data.qr_data,
+      ...(data.source ? { source: data.source } : {}),
+    };
+  } catch {
+    return buildFallback();
+  }
 }
 
 export async function generateQRCodeDataURL(qrData, options = {}) {

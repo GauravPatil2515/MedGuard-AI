@@ -145,6 +145,10 @@ export default function MolecularView({ onNavigateTab }) {
   };
 
   const current = modelData[activeModel];
+  const isOfflineFallback = liveAnalysis?.source === 'offline_fallback';
+  const provenanceLabel = isOfflineFallback
+    ? 'Offline Cached Mode (Rule-Based Fallback)'
+    : 'Live Neural Forward Pass Verified';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -252,8 +256,8 @@ export default function MolecularView({ onNavigateTab }) {
                 <span className="pill-badge" style={{ background: current.riskBg, color: current.riskColor }}>
                   {current.riskLabel}
                 </span>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  Live Neural Forward Pass Verified
+                <span style={{ fontSize: '0.78rem', color: isOfflineFallback ? '#b45309' : '#64748b' }}>
+                  {provenanceLabel}
                 </span>
               </div>
               <h2 className="font-serif" style={{ margin: '8px 0 0 0', fontSize: '1.4rem', color: '#0f172a' }}>
