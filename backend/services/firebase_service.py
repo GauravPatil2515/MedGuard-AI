@@ -25,9 +25,18 @@ class FirebaseRealtimeService:
         self.db_url = (db_url or DEFAULT_FIREBASE_URL).rstrip("/")
         self.auth_token = os.getenv("FIREBASE_AUTH_SECRET", None)
 
+    def _active_auth_token(self) -> Optional[str]:
+        # Read at call time so credentials configured after startup are used.
+        return os.getenv("FIREBASE_AUTH_SECRET") or self.auth_token
+
+    def is_configured(self) -> bool:
+        """True when an RTDB URL and auth secret are available."""
+        return bool(self.db_url and self._active_auth_token())
+
     def _get_url(self, path: str) -> str:
         clean_path = path.strip("/")
-        auth_param = f"?auth={self.auth_token}" if self.auth_token else ""
+        token = self._active_auth_token()
+        auth_param = f"?auth={token}" if token else ""
         return f"{self.db_url}/{clean_path}.json{auth_param}"
 
     def update_patient_status(self, patient_id: str, data: Dict[str, Any]) -> bool:

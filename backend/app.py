@@ -14,10 +14,14 @@ Features:
 """
 
 import os
+import sys
 import json
 import time
 import queue
+import uuid
 import logging
+import threading
+from collections import deque
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
@@ -42,6 +46,15 @@ except ImportError:
 from flask import Flask, request, jsonify, Response, g
 from flask_cors import CORS
 
+try:
+    from flask_limiter import Limiter
+    from flask_limiter.util import get_remote_address
+    _HAS_LIMITER = True
+except ImportError:  # limiter is optional at runtime; endpoints stay available
+    Limiter = None
+    get_remote_address = None
+    _HAS_LIMITER = False
+
 logger = logging.getLogger("medguard.app")
 
 from services.drug_dictionary import DRUG_DATABASE, normalize_drug_name
@@ -62,7 +75,9 @@ from services.openfda_service import cross_reference_drugs
 from services.risk_pipeline import run_full_pipeline, extract_drugs, check_interactions
 from services.auth_service import (
     hash_password, verify_password, create_access_token, create_refresh_token,
-    decode_token, require_auth
+    decode_token, require_auth, rotate_refresh_token, revoke_refresh_token,
+    is_refresh_token_revoked, set_refresh_cookie, clear_refresh_cookie,
+    refresh_token_from_request,
 )
 from services.access_control import (
     allowed_patient_ids, can_access_patient, can_access_caregiver,
@@ -70,10 +85,95 @@ from services.access_control import (
 )
 from services.notification_service import NotificationService
 from services.firebase_service import FirebaseRealtimeService
+from services import redis_bus, analysis_cache
 from models.db_models import init_db as init_sqlalchemy_db
 
 app = Flask(__name__)
 CORS(app)
+
+# ── Request validation & rate limiting ───────────────────────────────────────
+# Cap body size so a single request cannot exhaust worker memory (8 MB).
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+
+
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _rate_limit_enabled() -> bool:
+    """Effective limiter setting: disabled by debug / TESTING environment."""
+    if _env_flag("TESTING") or _env_flag("FLASK_DEBUG"):
+        return False
+    return bool(app.config.get("RATELIMIT_ENABLED", True))
+
+
+# Pytest imports the app directly; keep limits out of the test suite as well.
+app.config["RATELIMIT_ENABLED"] = not (
+    _env_flag("TESTING") or _env_flag("FLASK_DEBUG") or "pytest" in sys.modules
+)
+app.config["RATELIMIT_DEFAULT"] = "300/hour"
+app.config["RATELIMIT_STORAGE_URI"] = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+
+if _HAS_LIMITER:
+    limiter = Limiter(
+        get_remote_address,
+        app=app,
+        default_limits=["300/hour"],
+        storage_uri=app.config["RATELIMIT_STORAGE_URI"],
+        enabled=app.config["RATELIMIT_ENABLED"],
+    )
+
+    def rate_limit(spec: str):
+        return limiter.limit(spec)
+else:
+    limiter = None
+
+    def rate_limit(spec: str):
+        def noop(fn):
+            return fn
+        return noop
+
+
+# Consistent JSON error responses for framework-level failures.
+@app.errorhandler(400)
+def _bad_request(error):
+    return jsonify({
+        "error": "Bad request", "code": "BAD_REQUEST",
+        "message": getattr(error, "description", "Malformed request"),
+    }), 400
+
+
+@app.errorhandler(404)
+def _not_found(error):
+    return jsonify({"error": "Resource not found", "code": "NOT_FOUND"}), 404
+
+
+@app.errorhandler(405)
+def _method_not_allowed(error):
+    return jsonify({"error": "Method not allowed", "code": "METHOD_NOT_ALLOWED"}), 405
+
+
+@app.errorhandler(413)
+def _payload_too_large(error):
+    return jsonify({
+        "error": "Request payload exceeds the 8 MB limit",
+        "code": "PAYLOAD_TOO_LARGE",
+    }), 413
+
+
+@app.errorhandler(429)
+def _too_many_requests(error):
+    return jsonify({
+        "error": "Rate limit exceeded", "code": "RATE_LIMIT_EXCEEDED",
+        "message": getattr(error, "description", "Too many requests"),
+    }), 429
+
+
+@app.errorhandler(500)
+def _internal_error(error):
+    app.logger.exception("Unhandled backend error")
+    return jsonify({"error": "Internal server error", "code": "INTERNAL_ERROR"}), 500
+
 
 # Initialize Core Services
 DB_PATH = Path(__file__).resolve().parent / "medguard_audit.db"
@@ -93,19 +193,33 @@ except Exception as e:
 
 # Thread-safe event queue list for live caregiver SSE broadcasts
 caregiver_event_queues: List[queue.Queue] = []
+caregiver_queues_lock = threading.RLock()
 
 
 def broadcast_caregiver_alert(alert_data: Dict[str, Any]):
-    """Broadcasts real-time alert payload to all connected caregiver streams."""
+    """Broadcast an alert to local SSE queues and across processes via Redis.
+
+    Local delivery is always attempted first/simultaneously so Redis being
+    down never prevents a connected caregiver from receiving the alert. An
+    event id lets the SSE stream de-duplicate the local and Redis copies.
+    """
+    envelope = dict(alert_data)
+    envelope.setdefault("_event_id", uuid.uuid4().hex)
+    try:
+        redis_bus.publish_alert(envelope)
+    except Exception as exc:
+        app.logger.warning(f"Redis alert publish skipped: {exc}")
+
     dead_queues = []
-    for q in caregiver_event_queues:
-        try:
-            q.put_nowait(alert_data)
-        except Exception:
-            dead_queues.append(q)
-    for dq in dead_queues:
-        if dq in caregiver_event_queues:
-            caregiver_event_queues.remove(dq)
+    with caregiver_queues_lock:
+        for q in list(caregiver_event_queues):
+            try:
+                q.put_nowait(envelope)
+            except Exception:
+                dead_queues.append(q)
+        for dq in dead_queues:
+            if dq in caregiver_event_queues:
+                caregiver_event_queues.remove(dq)
 
 
 def extract_primary_herg(report: Dict[str, Any]) -> Dict[str, Any]:
@@ -176,6 +290,7 @@ def health_check():
 
 
 @app.route("/api/auth/register", methods=["POST"])
+@rate_limit("20/minute")
 def register():
     data = request.get_json(silent=True) or {}
     email = data.get("email")
@@ -224,12 +339,14 @@ def register():
             details={"email": email, "role": role, "name": full_name}
         )
 
-        return jsonify({
+        resp = jsonify({
             "message": "User registered successfully",
             "user": {"id": user_id, "email": email, "role": role, "full_name": full_name},
             "access_token": access_token,
             "refresh_token": refresh_token
-        }), 201
+        })
+        set_refresh_cookie(resp, refresh_token)
+        return resp, 201
     except Exception as e:
         session.rollback()
         return jsonify({"error": f"Registration failed: {str(e)}"}), 400
@@ -238,6 +355,7 @@ def register():
 
 
 @app.route("/api/auth/login", methods=["POST"])
+@rate_limit("20/minute")
 def login():
     data = request.get_json(silent=True) or {}
     email = data.get("email")
@@ -254,31 +372,35 @@ def login():
             demo_uid = "patient_mrs_kulkarni_01"
             access_token = create_access_token(demo_uid, "PATIENT", email)
             refresh_token = create_refresh_token(demo_uid)
-            return jsonify({
+            resp = jsonify({
                 "user": {
-                    "id": demo_uid, 
+                    "id": demo_uid,
                     "patient_id": demo_uid,
-                    "email": email, 
-                    "role": "PATIENT", 
+                    "email": email,
+                    "role": "PATIENT",
                     "full_name": "Mrs. Sumitra Kulkarni"
                 },
                 "access_token": access_token,
                 "refresh_token": refresh_token
             })
+            set_refresh_cookie(resp, refresh_token)
+            return resp
         elif email == "admin@medguard.ai" and password == "MedGuard2026!":
             admin_uid = "usr_demo_admin"
             access_token = create_access_token(admin_uid, "ADMIN", email)
             refresh_token = create_refresh_token(admin_uid)
-            return jsonify({
+            resp = jsonify({
                 "user": {
-                    "id": admin_uid, 
-                    "email": email, 
-                    "role": "ADMIN", 
+                    "id": admin_uid,
+                    "email": email,
+                    "role": "ADMIN",
                     "full_name": "Clinical Pharmacist"
                 },
                 "access_token": access_token,
                 "refresh_token": refresh_token
             })
+            set_refresh_cookie(resp, refresh_token)
+            return resp
 
         user = session.query(User).filter(User.email == email).first()
         if not user:
@@ -299,11 +421,13 @@ def login():
             details={"email": email, "role": role}
         )
 
-        return jsonify({
+        resp = jsonify({
             "user": {"id": user_id, "email": email, "role": role, "full_name": user.full_name},
             "access_token": access_token,
             "refresh_token": refresh_token
         })
+        set_refresh_cookie(resp, refresh_token)
+        return resp
     finally:
         session.close()
 
@@ -324,15 +448,36 @@ def get_current_user_profile():
 
 
 @app.route("/api/auth/refresh", methods=["POST"])
+@rate_limit("20/minute")
 def refresh_token_endpoint():
-    data = request.get_json(silent=True) or {}
-    token = data.get("refresh_token")
+    # Body token keeps the existing frontend flow intact; cookies are also
+    # accepted so browser clients can use the HttpOnly refresh cookie.
+    token = refresh_token_from_request()
     if not token:
         return jsonify({"error": "Missing refresh_token"}), 400
 
     claims = decode_token(token)
-    if not claims or claims.get("type") != "refresh":
-        return jsonify({"error": "Invalid or expired refresh token"}), 401
+    if not claims or claims.get("type") != "refresh" or is_refresh_token_revoked(token):
+        resp = jsonify({"error": "Invalid or expired refresh token"})
+        clear_refresh_cookie(resp)
+        return resp, 401
+
+    # One-time use: presenting the same token again must fail.
+    new_refresh = rotate_refresh_token(token)
+    if not new_refresh:
+        resp = jsonify({"error": "Invalid or expired refresh token"})
+        clear_refresh_cookie(resp)
+        return resp, 401
+
+    def respond(new_access: str, user_payload: Optional[Dict[str, Any]] = None):
+        body: Dict[str, Any] = {
+            "access_token": new_access, "refresh_token": new_refresh
+        }
+        if user_payload:
+            body["user"] = user_payload
+        resp = jsonify(body)
+        set_refresh_cookie(resp, new_refresh)
+        return resp
 
     user_id = claims.get("sub")
     session = get_session()
@@ -341,30 +486,34 @@ def refresh_token_endpoint():
         if not user:
             # Handle demo user IDs gracefully
             if user_id == "patient_mrs_kulkarni_01":
-                new_access = create_access_token(user_id, "PATIENT", "demo@medguard.ai")
-                new_refresh = create_refresh_token(user_id)
-                return jsonify({"access_token": new_access, "refresh_token": new_refresh})
+                return respond(create_access_token(user_id, "PATIENT", "demo@medguard.ai"))
             elif user_id == "usr_demo_admin":
-                new_access = create_access_token(user_id, "ADMIN", "admin@medguard.ai")
-                new_refresh = create_refresh_token(user_id)
-                return jsonify({"access_token": new_access, "refresh_token": new_refresh})
+                return respond(create_access_token(user_id, "ADMIN", "admin@medguard.ai"))
             return jsonify({"error": "User not found"}), 404
 
         role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
-        new_access = create_access_token(user.id, role_str, user.email)
-        new_refresh = create_refresh_token(user.id)
-        return jsonify({
-            "access_token": new_access,
-            "refresh_token": new_refresh,
-            "user": {
-                "id": user.id,
-                "email": user.email,
-                "role": role_str,
-                "full_name": user.full_name
-            }
+        return respond(create_access_token(user.id, role_str, user.email), {
+            "id": user.id,
+            "email": user.email,
+            "role": role_str,
+            "full_name": user.full_name,
         })
     finally:
         session.close()
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+@rate_limit("20/minute")
+def logout():
+    """Revoke the presented refresh token and clear the browser cookie."""
+    token = refresh_token_from_request()
+    revoked = revoke_refresh_token(token) if token else False
+    resp = jsonify({
+        "success": True,
+        "refresh_token_revoked": bool(revoked),
+    })
+    clear_refresh_cookie(resp)
+    return resp
 
 
 @app.route("/api/rx/presets", methods=["GET"])
@@ -400,10 +549,15 @@ def load_preset(preset_id: str):
 
 
 @app.route("/api/rx/scan", methods=["POST"])
+@rate_limit("30/minute")
 def scan_prescription():
     """Parses uploaded prescription image or transcribed text and runs risk analysis."""
     data = request.get_json(silent=True) or {}
     raw_text = data.get("raw_text") or request.form.get("raw_text")
+    if raw_text and not isinstance(raw_text, str):
+        return jsonify({"error": "raw_text must be a string", "code": "INVALID_REQUEST"}), 400
+    if raw_text and len(raw_text) > 20_000:
+        return jsonify({"error": "raw_text is too long", "code": "INVALID_REQUEST"}), 400
     patient_id = data.get("patient_id", "patient_mrs_kulkarni_01")
     prescription_id = data.get("prescription_id", f"rx_{int(time.time())}")
 
@@ -428,8 +582,13 @@ def scan_prescription():
     
     drug_names = [d["raw_name"] for d in extracted_drugs]
     patient_context = data.get("patient_context")
-    safety_report = safety_engine.analyze_regimen(drug_names, patient_context=patient_context)
-    
+    safety_report, safety_cache_hit = analysis_cache.get_or_compute(
+        drug_names, patient_context,
+        lambda: safety_engine.analyze_regimen(
+            drug_names, patient_context=patient_context
+        ),
+    )
+
     # Secondary ML Risk Analysis Pipeline
     risk_analysis = run_full_pipeline(text_for_risk, patient_context=patient_context)
     
@@ -477,17 +636,59 @@ def scan_prescription():
         "extracted_medications": extracted_drugs,
         "safety_analysis": safety_report,
         "risk_analysis": risk_analysis,
-        "qr_verification": qr_verification
+        "qr_verification": qr_verification,
+        "cache_hit": safety_cache_hit,
     })
 
 
 @app.route("/api/safety/analyze", methods=["POST"])
+@rate_limit("30/minute")
 def analyze_safety():
-    data = request.get_json() or {}
-    medications = data.get("medications", [])
+    data = request.get_json(silent=True) or {}
+    medications = _validated_medications(data.get("medications", []))
+    if medications is None:
+        return jsonify({
+            "error": "medications must be a list of at most 50 drug names",
+            "code": "INVALID_REQUEST",
+        }), 400
     patient_context = data.get("patient_context")
-    report = safety_engine.analyze_regimen(medications, patient_context=patient_context)
-    return jsonify(report)
+    if patient_context is not None and not isinstance(patient_context, dict):
+        return jsonify({
+            "error": "patient_context must be an object",
+            "code": "INVALID_REQUEST",
+        }), 400
+
+    cache_key = analysis_cache.make_cache_key(medications, patient_context)
+    cached = analysis_cache.get_cached(cache_key)
+    if cached is not None:
+        cached["cache_hit"] = True
+        return jsonify(cached)
+
+    report = safety_engine.analyze_regimen(
+        medications, patient_context=patient_context
+    )
+    analysis_cache.cache_report(cache_key, report)
+    result = dict(report)
+    result["cache_hit"] = False
+    return jsonify(result)
+
+
+def _validated_medications(value: Any, max_items: int = 50) -> Optional[List[str]]:
+    """Return a clean drug-name list, or ``None`` for an invalid payload."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        return None
+    cleaned: List[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return None
+        name = item.strip()
+        if name:
+            cleaned.append(name)
+        if len(cleaned) > max_items:
+            return None
+    return cleaned
 
 
 @app.route("/api/tts/audio", methods=["GET"])
@@ -634,25 +835,74 @@ def verify_audit_trail():
 
 @app.route("/api/caregiver/stream")
 def caregiver_sse_stream():
-    """Server-Sent Events (SSE) stream for real-time caregiver alerts."""
+    """Server-Sent Events (SSE) stream for real-time caregiver alerts.
+
+    Local queues and Redis pub/sub are merged into one thread-safe queue. If
+    Redis is down the bridge simply exits and the local-only path keeps
+    working. Both paths carry the same ``_event_id`` so a single alert is not
+    delivered twice to a client attached to this worker.
+    """
+    # Bind container/lock locally so generator cleanup still works if a
+    # client disconnects during interpreter shutdown.
+    queues = caregiver_event_queues
+    queues_lock = caregiver_queues_lock
+
     def event_stream():
-        client_queue = queue.Queue(maxsize=20)
-        caregiver_event_queues.append(client_queue)
-        
-        # Initial greeting event
+        client_queue = queue.Queue(maxsize=64)
+        stop_event = threading.Event()
+        with queues_lock:
+            queues.append(client_queue)
+
+        def redis_bridge():
+            # Re-subscribe with a small backoff; exits promptly on disconnect.
+            while not stop_event.is_set():
+                try:
+                    for payload in redis_bus.alert_listener(
+                        timeout=1.0, stop_event=stop_event
+                    ):
+                        if stop_event.is_set():
+                            break
+                        try:
+                            client_queue.put_nowait(payload)
+                        except queue.Full:
+                            pass
+                except Exception as exc:
+                    app.logger.warning(f"SSE Redis bridge stopped: {exc}")
+                if stop_event.is_set():
+                    break
+                stop_event.wait(5.0)
+
+        bridge_thread = threading.Thread(
+            target=redis_bridge, name="caregiver-redis-bridge", daemon=True
+        )
+        bridge_thread.start()
+
+        seen_event_ids = deque(maxlen=256)
+        # Keep the existing CONNECTED handshake event.
         yield f"data: {json.dumps({'type': 'CONNECTED', 'message': 'Caregiver live telemetry stream active'})}\n\n"
-        
+
         try:
             while True:
                 try:
                     alert = client_queue.get(timeout=20.0)
-                    yield f"data: {json.dumps(alert)}\n\n"
                 except queue.Empty:
-                    # Keepalive heartbeat
-                    yield f": heartbeat\n\n"
+                    # 20s keepalive heartbeat
+                    yield ": heartbeat\n\n"
+                    continue
+                if not isinstance(alert, dict):
+                    continue
+                alert = dict(alert)  # never mutate the shared local envelope
+                event_id = alert.pop("_event_id", None)
+                if event_id:
+                    if event_id in seen_event_ids:
+                        continue
+                    seen_event_ids.append(event_id)
+                yield f"data: {json.dumps(alert, default=str)}\n\n"
         finally:
-            if client_queue in caregiver_event_queues:
-                caregiver_event_queues.remove(client_queue)
+            stop_event.set()
+            with queues_lock:
+                if client_queue in queues:
+                    queues.remove(client_queue)
 
     resp = Response(event_stream(), mimetype="text/event-stream")
     resp.headers["Cache-Control"] = "no-cache"
@@ -669,6 +919,7 @@ copilot_agent = MedGuardCopilotAgent(safety_engine=safety_engine)
 
 
 @app.route("/api/copilot/chat", methods=["POST"])
+@rate_limit("30/minute")
 def copilot_chat():
     """
     Agentic Copilot query evaluator with Neuro-Symbolic clinical reasoning
@@ -702,6 +953,7 @@ def copilot_chat():
 
 
 @app.route("/api/rx/ocr", methods=["POST"])
+@rate_limit("30/minute")
 def ocr_prescription():
     """
     Fallback server-side Prescription entity extractor & OCR parser.

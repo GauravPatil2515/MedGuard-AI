@@ -1,26 +1,36 @@
 """
-MedGuard AI — Notification Service (FCM push / SSE + Firebase RTDB fallback)
-==========================================================================
+MedGuard AI — Notification Service (FCM HTTP v1 / legacy FCM / SSE + RTDB)
+=========================================================================
 Push delivery is reported honestly:
 
-* With ``FCM_SERVER_KEY`` configured, a request is made to the legacy FCM
-  endpoint and the HTTP result determines DELIVERED vs FAILED.
-* Without a key, no push is claimed to have been sent: status is
-  ``SKIPPED_NO_CREDENTIAL``. The payload is still built and logged so the
-  SSE caregiver stream and Firebase Realtime Database alerts (the real
-  escalation channels in this build) can consume it.
+* With ``FCM_SERVICE_ACCOUNT_JSON`` (inline service-account JSON) or
+  ``GOOGLE_APPLICATION_CREDENTIALS`` (path) **and** ``FCM_PROJECT_ID``, an
+  OAuth2 access token is obtained with ``google-auth`` and a message is sent
+  to the FCM HTTP v1 ``messages:send`` endpoint. The HTTP response decides
+  DELIVERED vs FAILED.
+* Otherwise, with ``FCM_SERVER_KEY``, the legacy FCM endpoint is used as a
+  compatibility fallback (also validated against the HTTP response).
+* With neither, status is ``SKIPPED_NO_CREDENTIAL`` — no push is claimed to
+  have been sent. The payload is still returned for the SSE caregiver stream
+  and Firebase Realtime Database alerts, which are the active escalation
+  channels in this build.
 """
 
+import json
 import logging
 import os
 import re
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 import requests
 
 logger = logging.getLogger("medguard.notifications")
 
 FCM_ENDPOINT = "https://fcm.googleapis.com/fcm/send"
+FCM_V1_ENDPOINT_TEMPLATE = (
+    "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
+)
+FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 FCM_TIMEOUT_SECONDS = 5
 SKIPPED_STATUS = "SKIPPED_NO_CREDENTIAL"
 
@@ -34,6 +44,36 @@ class NotificationService:
         # Read at call time as well as construction time so a key configured
         # after startup (or in a test) is honored.
         return os.getenv("FCM_SERVER_KEY") or self.fcm_server_key
+
+    @staticmethod
+    def _v1_config() -> Optional[Tuple[str, Optional[str], Optional[str]]]:
+        """Return ``(project_id, inline_json, credentials_path)`` for FCM v1."""
+        project = os.getenv("FCM_PROJECT_ID")
+        inline = os.getenv("FCM_SERVICE_ACCOUNT_JSON")
+        path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        if not project or not (inline or path):
+            return None
+        return project, inline or None, path or None
+
+    @staticmethod
+    def _v1_access_token(inline: Optional[str], path: Optional[str]) -> str:
+        """Exchange a service account for a Firebase Messaging OAuth2 token."""
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2 import service_account
+
+        if inline:
+            info = json.loads(inline)
+            credentials = service_account.Credentials.from_service_account_info(
+                info, scopes=[FCM_SCOPE]
+            )
+        else:
+            credentials = service_account.Credentials.from_service_account_file(
+                path, scopes=[FCM_SCOPE]
+            )
+        credentials.refresh(GoogleAuthRequest())
+        if not getattr(credentials, "token", None):
+            raise RuntimeError("No OAuth2 access token returned for FCM v1")
+        return credentials.token
 
     @staticmethod
     def _registered_tokens(subject_type: str, subject_id: str) -> List[str]:
@@ -52,22 +92,119 @@ class NotificationService:
         subject_id: str,
         log_label: str,
     ) -> Dict[str, Any]:
+        v1_config = self._v1_config()
+        if v1_config:
+            return self._dispatch_v1(
+                payload, subject_type, subject_id, log_label, *v1_config
+            )
+
         key = self._active_fcm_key()
         if not key:
             # Honest no-op: do not report a delivery that never happened. The
             # caller still receives the payload for SSE / Firebase RTDB use.
             logger.info(
-                f"[PUSH SKIPPED: NO FCM_SERVER_KEY] {log_label} -> {subject_id}; "
-                "SSE + Firebase RTDB escalation channels remain active"
+                "[PUSH SKIPPED: NO FCM CREDENTIALS] %s -> %s; "
+                "SSE + Firebase RTDB escalation channels remain active",
+                log_label, subject_id,
             )
             return {
                 "status": SKIPPED_STATUS,
                 "payload": payload,
                 "http_status": None,
-                "reason": "FCM_SERVER_KEY not configured; "
+                "tokens_used": 0,
+                "mode": "skipped",
+                "reason": "FCM v1 service account / FCM_SERVER_KEY not configured; "
                           "SSE + Firebase RTDB are the active escalation channels",
             }
 
+        return self._dispatch_legacy(
+            payload, subject_type, subject_id, log_label, key
+        )
+
+    def _dispatch_v1(
+        self,
+        payload: Dict[str, Any],
+        subject_type: str,
+        subject_id: str,
+        log_label: str,
+        project_id: str,
+        inline: Optional[str],
+        path: Optional[str],
+    ) -> Dict[str, Any]:
+        """Send via FCM HTTP v1 using an OAuth2 service-account token."""
+        tokens = self._registered_tokens(subject_type, subject_id)
+        topic = re.sub(r"[^A-Za-z0-9_-]", "_",
+                       f"medguard_{subject_type}_{subject_id}")
+        recipient = tokens[0] if tokens else topic
+
+        message: Dict[str, Any] = {
+            "notification": {
+                "title": str(payload["notification"].get("title", "")),
+                "body": str(payload["notification"].get("body", "")),
+            },
+            "data": {
+                str(k): str(v)
+                for k, v in {
+                    **payload.get("data", {}),
+                    "recipient_type": "device_token" if tokens else "topic",
+                }.items()
+            },
+        }
+        if tokens:
+            message["token"] = recipient
+        else:
+            message["topic"] = topic
+
+        endpoint = FCM_V1_ENDPOINT_TEMPLATE.format(project=project_id)
+        try:
+            oauth_token = self._v1_access_token(inline, path)
+            headers = {
+                "Authorization": f"Bearer {oauth_token}",
+                "Content-Type": "application/json",
+            }
+            response = requests.post(
+                endpoint, json={"message": message},
+                headers=headers, timeout=FCM_TIMEOUT_SECONDS,
+            )
+            http_status = getattr(response, "status_code", None)
+            try:
+                body = response.json()
+            except Exception:
+                body = None
+            delivered = http_status == 200 and isinstance(body, dict) and bool(body.get("name"))
+            status = "DELIVERED" if delivered else "FAILED"
+            logger.info("[FCM v1 %s] %s -> %s: HTTP %s", status, log_label,
+                        recipient, http_status)
+            return {
+                "status": status,
+                "http_status": http_status,
+                "payload": payload,
+                "recipient": recipient,
+                "tokens_used": len(tokens),
+                "mode": "v1",
+                "fcm_response": body,
+            }
+        except Exception as exc:
+            logger.warning("[FCM v1 FAILED] %s -> %s: %s", log_label, recipient, exc)
+            return {
+                "status": "FAILED",
+                "http_status": None,
+                "payload": payload,
+                "recipient": recipient,
+                "tokens_used": len(tokens),
+                "mode": "v1",
+                "error": str(exc),
+            }
+
+    def _dispatch_legacy(
+        self,
+        payload: Dict[str, Any],
+        subject_type: str,
+        subject_id: str,
+        log_label: str,
+        key: str,
+    ) -> Dict[str, Any]:
+        """Compatibility path using the legacy FCM server key endpoint."""
         tokens = self._registered_tokens(subject_type, subject_id)
         # A topic recipient is only a best-effort fallback when no device has
         # registered; delivery still depends on the HTTP response from FCM.
@@ -117,6 +254,7 @@ class NotificationService:
                 "payload": payload,
                 "recipient": recipient,
                 "tokens_used": len(tokens),
+                "mode": "legacy",
                 "fcm_response": body,
             }
         except Exception as exc:
@@ -126,6 +264,8 @@ class NotificationService:
                 "http_status": None,
                 "payload": payload,
                 "recipient": recipient,
+                "tokens_used": len(tokens),
+                "mode": "legacy",
                 "error": str(exc),
             }
 
