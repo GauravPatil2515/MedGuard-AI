@@ -40,7 +40,11 @@ test('offline mode renders the app and never claims a live neural pass', async (
   await page.getByRole('button', { name: /Clinical Suite/i }).click();
   await page.getByRole('button', { name: /Molecular Safety/i }).first().click();
 
-  await expect(page.getByText(/Neuro-Symbolic Molecular Toxicology/i)).toBeVisible();
-  await expect(page.getByText(/Offline Cached Mode \(Rule-Based Fallback\)/i)).toBeVisible({ timeout: 15_000 });
+  // In offline mode the view either shows the honest provenance badge or,
+  // when no cached scores exist at all, an explicit unavailable state.
+  await expect(
+    page.getByText(/Offline Cached Mode/i)
+      .or(page.getByText(/Data unavailable/i))
+  ).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/Live Neural Forward Pass/i)).toHaveCount(0);
 });

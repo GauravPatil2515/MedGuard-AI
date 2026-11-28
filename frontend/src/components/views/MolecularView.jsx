@@ -328,7 +328,7 @@ export default function MolecularView({ onNavigateTab }) {
                 <span className="pill-badge" style={{ background: current.riskBg, color: current.riskColor }}>
                   {current.riskLabel}
                 </span>
-                <span style={{ fontSize: '0.78rem', color: isOfflineFallback ? '#b45309' : '#64748b' }}>
+                <span style={{ fontSize: '0.78rem', color: offline ? '#b45309' : '#64748b' }}>
                   {provenanceLabel}
                 </span>
               </div>

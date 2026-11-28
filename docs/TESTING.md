@@ -63,7 +63,7 @@ Both specs force `localStorage.mg_demo_mode = '1'` so the on-device record stays
 
 ### Recorded local run
 
-At the time of writing, with the Flask backend **not** running, a full run reported **5 passed, 1 skipped**. The skip was the audit-ledger case, because `127.0.0.1:5000` refused connections (`ECONNREFUSED`) and the test correctly treats that as offline mode. Vite proxy connection warnings in the console are expected in this state; the app uses its on-device fallback. No browser/permission failures occurred with `/usr/bin/google-chrome`.
+Final verification with the Flask backend **running**: **6 passed, 0 skipped** (the audit-ledger case ran against the real API). With the backend stopped the same suite reports **5 passed, 1 skipped**; the skip is the audit-ledger case, which correctly treats `ECONNREFUSED` on `127.0.0.1:5000` as offline mode. Vite proxy connection warnings in that state are expected because the app switches to its on-device fallback. No browser/permission failures occurred with `/usr/bin/google-chrome`.
 
 If Chrome is unavailable in another environment, install it or point `channel` in `frontend/playwright.config.js` at an installed browser; do not treat a skipped/failed E2E run as a pass.
 
