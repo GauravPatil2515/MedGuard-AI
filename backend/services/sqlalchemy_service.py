@@ -10,9 +10,10 @@ import json
 import uuid
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, and_, or_
+from sqlalchemy.exc import IntegrityError
 from models.db_models import (
     Base, User, Patient, Caregiver, PatientCaregiverLink,
-    MedicationSchedule, DoseEvent, SafetyAssessment,
+    MedicationSchedule, DoseEvent, SafetyAssessment, DeviceToken,
     UserRole, CriticalityLevel, DoseStatus, get_db_engine
 )
 
@@ -576,55 +577,181 @@ def get_patient_safety_assessments(patient_id: Optional[str] = None, limit: int 
 # HMAC secrets from writing to the same database.
 
 # =============================================================================
+# Push Device Token Operations
+# =============================================================================
+
+def register_device_token(
+    token: str,
+    subject_type: str = "caregiver",
+    subject_id: Optional[str] = None,
+    platform: str = "web",
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist a push token, deduplicated by the globally unique token value.
+
+    Re-registering an existing token refreshes its owner/platform instead of
+    inserting a second row.
+    """
+    token_value = str(token or "").strip()
+    if not token_value:
+        raise ValueError("Device token is required")
+
+    subject_type_value = str(subject_type or "caregiver").strip().lower()
+    subject_id_value = str(subject_id or user_id or "").strip()
+    platform_value = str(platform or "web").strip().lower()
+
+    session = get_session()
+    try:
+        device = session.query(DeviceToken).filter(
+            DeviceToken.token == token_value
+        ).first()
+        created = device is None
+        if device is None:
+            device = DeviceToken(
+                id=_uid(),
+                token=token_value,
+                subject_type=subject_type_value,
+                subject_id=subject_id_value,
+                platform=platform_value,
+                user_id=user_id,
+            )
+            session.add(device)
+        else:
+            device.subject_type = subject_type_value
+            device.subject_id = subject_id_value
+            device.platform = platform_value
+            if user_id is not None:
+                device.user_id = user_id
+
+        try:
+            session.commit()
+        except IntegrityError:
+            # Another request registered the same token concurrently.
+            session.rollback()
+            device = session.query(DeviceToken).filter(
+                DeviceToken.token == token_value
+            ).first()
+            if device is None:
+                raise
+            device.subject_type = subject_type_value
+            device.subject_id = subject_id_value
+            device.platform = platform_value
+            if user_id is not None:
+                device.user_id = user_id
+            session.commit()
+            created = False
+
+        return {
+            "id": device.id,
+            "token": device.token,
+            "subject_type": device.subject_type,
+            "subject_id": device.subject_id,
+            "platform": device.platform,
+            "created": created,
+        }
+    finally:
+        session.close()
+
+
+def get_device_tokens(subject_type: str, subject_id: str) -> List[Dict[str, Any]]:
+    """Return registered device tokens for a caregiver / patient subject."""
+    session = get_session()
+    try:
+        devices = session.query(DeviceToken).filter(
+            DeviceToken.subject_type == str(subject_type or "").strip().lower(),
+            DeviceToken.subject_id == str(subject_id or "").strip(),
+        ).order_by(DeviceToken.created_at).all()
+        return [{
+            "token": d.token,
+            "platform": d.platform,
+            "subject_type": d.subject_type,
+            "subject_id": d.subject_id,
+        } for d in devices]
+    finally:
+        session.close()
+
+
+# =============================================================================
 # Demo Data Seeding
 # =============================================================================
 
+DEMO_ADHERENCE_DAYS = 30
+DEMO_MISSED_WARFARIN_DAY_OFFSET = 3  # exactly one realistic missed Warfarin dose
+
+
+def _seed_adherence_history(session, days: int = DEMO_ADHERENCE_DAYS) -> int:
+    """Idempotently seed ``days`` of demo dose history; return rows added.
+
+    A date that already has any dose event is left untouched, so repeated
+    startup seeding (or user-logged doses) can never duplicate history.
+    """
+    patient_id = "patient_mrs_kulkarni_01"
+    now = datetime.now()
+
+    existing_dates = set()
+    for (scheduled_time,) in session.query(DoseEvent.scheduled_time).filter(
+        DoseEvent.patient_id == patient_id
+    ).all():
+        if scheduled_time:
+            existing_dates.add(str(scheduled_time)[:10])
+
+    added = 0
+    for day_offset in range(days, 0, -1):
+        day_date = (now - timedelta(days=day_offset)).strftime("%Y-%m-%d")
+        if day_date in existing_dates:
+            continue
+
+        # Morning doses: Aspirin & Metformin
+        session.add(DoseEvent(
+            id=_uid(),
+            schedule_id="sched_aspirin",
+            patient_id=patient_id,
+            scheduled_time=f"{day_date}T08:00:00",
+            recorded_at=now - timedelta(days=day_offset, hours=2),
+            status=DoseStatus.TAKEN,
+            verification_method="ONE_CLICK",
+            notes="Taken after breakfast"
+        ))
+        session.add(DoseEvent(
+            id=_uid(),
+            schedule_id="sched_metformin",
+            patient_id=patient_id,
+            scheduled_time=f"{day_date}T08:00:00",
+            recorded_at=now - timedelta(days=day_offset, hours=2),
+            status=DoseStatus.TAKEN,
+            verification_method="ONE_CLICK",
+            notes="Taken with food"
+        ))
+
+        # Evening dose: Warfarin, missed on exactly one day for realism
+        is_missed = (day_offset == DEMO_MISSED_WARFARIN_DAY_OFFSET)
+        session.add(DoseEvent(
+            id=_uid(),
+            schedule_id="sched_warfarin",
+            patient_id=patient_id,
+            scheduled_time=f"{day_date}T20:00:00",
+            recorded_at=now - timedelta(days=day_offset),
+            status=DoseStatus.MISSED if is_missed else DoseStatus.TAKEN,
+            verification_method="ONE_CLICK",
+            notes="Patient fell asleep early" if is_missed else "Taken after dinner"
+        ))
+        added += 3
+
+    if added:
+        session.commit()
+    return added
+
+
 def seed_demo_data_sqlalchemy():
-    """Seed demo patient and caregiver if not present."""
+    """Seed demo patient/caregiver and a truthful 30-day adherence history."""
     session = get_session()
     try:
         # Check if demo patient exists
         existing = session.query(Patient).filter(Patient.id == "patient_mrs_kulkarni_01").first()
         if existing:
-            existing_events = session.query(DoseEvent).filter(DoseEvent.patient_id == "patient_mrs_kulkarni_01").count()
-            if existing_events == 0:
-                now = datetime.now()
-                for day_offset in range(14, 0, -1):
-                    day_date = (now - timedelta(days=day_offset)).strftime("%Y-%m-%d")
-                    session.add(DoseEvent(
-                        id=_uid(),
-                        schedule_id="sched_aspirin",
-                        patient_id="patient_mrs_kulkarni_01",
-                        scheduled_time=f"{day_date}T08:00:00",
-                        recorded_at=now - timedelta(days=day_offset, hours=2),
-                        status=DoseStatus.TAKEN,
-                        verification_method="ONE_CLICK",
-                        notes="Taken after breakfast"
-                    ))
-                    session.add(DoseEvent(
-                        id=_uid(),
-                        schedule_id="sched_metformin",
-                        patient_id="patient_mrs_kulkarni_01",
-                        scheduled_time=f"{day_date}T08:00:00",
-                        recorded_at=now - timedelta(days=day_offset, hours=2),
-                        status=DoseStatus.TAKEN,
-                        verification_method="ONE_CLICK",
-                        notes="Taken with food"
-                    ))
-                    is_missed = (day_offset == 3)
-                    session.add(DoseEvent(
-                        id=_uid(),
-                        schedule_id="sched_warfarin",
-                        patient_id="patient_mrs_kulkarni_01",
-                        scheduled_time=f"{day_date}T20:00:00",
-                        recorded_at=now - timedelta(days=day_offset),
-                        status=DoseStatus.MISSED if is_missed else DoseStatus.TAKEN,
-                        verification_method="ONE_CLICK",
-                        notes="Patient fell asleep early" if is_missed else "Taken after dinner"
-                    ))
-                session.commit()
+            _seed_adherence_history(session)
             return
-        
+
         # Create demo patient
         patient = Patient(
             id="patient_mrs_kulkarni_01",
@@ -683,48 +810,10 @@ def seed_demo_data_sqlalchemy():
         
         session.commit()
 
-        # Seed 14 days of realistic adherence dose history if not present
-        existing_events = session.query(DoseEvent).filter(DoseEvent.patient_id == "patient_mrs_kulkarni_01").count()
-        if existing_events == 0:
-            now = datetime.now()
-            for day_offset in range(14, 0, -1):
-                day_date = (now - timedelta(days=day_offset)).strftime("%Y-%m-%d")
-                # Morning doses: Aspirin & Metformin
-                session.add(DoseEvent(
-                    id=_uid(),
-                    schedule_id="sched_aspirin",
-                    patient_id="patient_mrs_kulkarni_01",
-                    scheduled_time=f"{day_date}T08:00:00",
-                    recorded_at=now - timedelta(days=day_offset, hours=2),
-                    status=DoseStatus.TAKEN,
-                    verification_method="ONE_CLICK",
-                    notes="Taken after breakfast"
-                ))
-                session.add(DoseEvent(
-                    id=_uid(),
-                    schedule_id="sched_metformin",
-                    patient_id="patient_mrs_kulkarni_01",
-                    scheduled_time=f"{day_date}T08:00:00",
-                    recorded_at=now - timedelta(days=day_offset, hours=2),
-                    status=DoseStatus.TAKEN,
-                    verification_method="ONE_CLICK",
-                    notes="Taken with food"
-                ))
-                # Evening doses: Warfarin & Metformin (missed on day 3 for realism)
-                is_missed = (day_offset == 3)
-                session.add(DoseEvent(
-                    id=_uid(),
-                    schedule_id="sched_warfarin",
-                    patient_id="patient_mrs_kulkarni_01",
-                    scheduled_time=f"{day_date}T20:00:00",
-                    recorded_at=now - timedelta(days=day_offset),
-                    status=DoseStatus.MISSED if is_missed else DoseStatus.TAKEN,
-                    verification_method="ONE_CLICK",
-                    notes="Patient fell asleep early" if is_missed else "Taken after dinner"
-                ))
-            session.commit()
+        # Seed 30 days of realistic adherence dose history (idempotent)
+        _seed_adherence_history(session)
 
-        print("Demo data seeded successfully with adherence history")
+        print("Demo data seeded successfully with 30-day adherence history")
     except Exception as e:
         session.rollback()
         print(f"Error seeding demo data: {e}")

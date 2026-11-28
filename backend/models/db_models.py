@@ -10,6 +10,7 @@ Models:
 - MedicationSchedule (Dose times & Criticality)
 - DoseEvent (Adherence verification)
 - SafetyAssessment (DDI + hERG ML results)
+- DeviceToken (Push notification registration, deduped by token)
 
 NOTE: The append-only regulatory ledger is owned exclusively by
 ``services/audit_trail.py`` (SQLite WAL + hash-chained audit_records table).
@@ -178,6 +179,26 @@ class SafetyAssessment(Base):
 
     # Relationships
     patient = relationship("Patient", back_populates="safety_assessments")
+
+
+class DeviceToken(Base):
+    """A registered push token; ``token`` is globally unique (dedupe key)."""
+
+    __tablename__ = "device_tokens"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    token = Column(String(512), unique=True, nullable=False, index=True)
+    user_id = Column(String(36), nullable=True, index=True)
+    # "caregiver" / "patient" / role name for staff (admin / clinician).
+    subject_type = Column(String(20), nullable=False, default="caregiver", index=True)
+    subject_id = Column(String(36), nullable=False, index=True)
+    platform = Column(String(20), nullable=False, default="web")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
 
 
 def get_db_engine(db_url: Optional[str] = None):

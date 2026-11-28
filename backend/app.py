@@ -39,7 +39,7 @@ except ImportError:
                     k, v = line.split("=", 1)
                     os.environ.setdefault(k.strip(), v.strip())
 
-from flask import Flask, request, jsonify, Response
+from flask import Flask, request, jsonify, Response, g
 from flask_cors import CORS
 
 logger = logging.getLogger("medguard.app")
@@ -63,6 +63,10 @@ from services.risk_pipeline import run_full_pipeline, extract_drugs, check_inter
 from services.auth_service import (
     hash_password, verify_password, create_access_token, create_refresh_token,
     decode_token, require_auth
+)
+from services.access_control import (
+    allowed_patient_ids, can_access_patient, can_access_caregiver,
+    find_patient, find_caregiver, forbidden_patient_access,
 )
 from services.notification_service import NotificationService
 from services.firebase_service import FirebaseRealtimeService
@@ -515,6 +519,9 @@ def log_adherence_dose():
     criticality = data.get("criticality", "MEDIUM")
     user_id = data.get("user_id", "patient_self")
 
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
+
     is_critical_miss = (status == "MISSED" and criticality == "HIGH")
 
     # Record to immutable audit trail
@@ -792,7 +799,11 @@ def api_create_patient():
 
 
 @app.route("/api/patients/<patient_id>", methods=["GET"])
+@require_auth()
 def api_get_patient(patient_id: str):
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
+
     from services.sqlalchemy_service import get_session, Patient
     session = get_session()
     try:
@@ -849,13 +860,22 @@ def api_link_caregiver():
 
 
 @app.route("/api/patients/<patient_id>/caregivers", methods=["GET"])
+@require_auth()
 def api_patient_caregivers(patient_id: str):
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
     res = get_patient_caregivers(patient_id)
     return jsonify(res)
 
 
 @app.route("/api/caregivers/<caregiver_id>/patients", methods=["GET"])
+@require_auth()
 def api_caregiver_patients(caregiver_id: str):
+    if not can_access_caregiver(g.current_user, caregiver_id):
+        return jsonify({
+            "error": "Forbidden: you may not access this caregiver's patient list",
+            "code": "CAREGIVER_ACCESS_DENIED",
+        }), 403
     res = get_caregiver_patients(caregiver_id)
     return jsonify(res)
 
@@ -877,13 +897,13 @@ def api_create_schedule():
     if not drug_name:
         return jsonify({"error": "drug_name is required"}), 400
     
-    from services.sqlalchemy_service import get_session, Patient, create_schedule
-    
-    # If user_id provided, find the patient
+    from services.sqlalchemy_service import get_session, create_schedule
+
+    # If user_id provided, find the patient (id, user_id or demo alias)
     if user_id and not patient_id:
         session = get_session()
         try:
-            patient = session.query(Patient).filter(Patient.user_id == user_id).first()
+            patient = find_patient(session, user_id)
             if patient:
                 patient_id = patient.id
         finally:
@@ -891,7 +911,10 @@ def api_create_schedule():
     
     if not patient_id:
         return jsonify({"error": "Patient not found"}), 404
-    
+
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
+
     res = create_schedule(
         patient_id=patient_id,
         drug_name=drug_name,
@@ -907,13 +930,19 @@ def api_create_schedule():
 
 
 @app.route("/api/patients/<patient_id>/schedules", methods=["GET"])
+@require_auth()
 def api_get_patient_schedules(patient_id: str):
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
     res = get_patient_schedules(patient_id)
     return jsonify(res)
 
 
 @app.route("/api/patients/<patient_id>/schedule/today", methods=["GET"])
+@require_auth()
 def api_get_todays_schedule(patient_id: str):
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
     res = get_todays_schedule(patient_id)
     return jsonify(res)
 
@@ -929,6 +958,9 @@ def api_log_dose():
     status = data.get("status", "TAKEN")
     missed_reason = data.get("missed_reason", "")
     criticality = data.get("criticality", "MEDIUM")
+
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
 
     event = log_dose_event(
         patient_id=patient_id,
@@ -999,7 +1031,10 @@ def api_log_dose():
 
 
 @app.route("/api/patients/<patient_id>/adherence", methods=["GET"])
+@require_auth()
 def api_patient_adherence(patient_id: str):
+    if not can_access_patient(g.current_user, patient_id):
+        return forbidden_patient_access(patient_id)
     days = request.args.get("days", 30, type=int)
     summary = get_adherence_summary(patient_id, days=days)
     return jsonify(summary)
@@ -1043,12 +1078,27 @@ def edge_model_status():
 
 
 @app.route("/api/prescriptions/risk-flags", methods=["GET"])
+@require_auth()
 def api_get_risk_flags():
-    """Returns stored medication risk flags."""
+    """Returns stored medication risk flags for an authorized patient."""
     patient_id = request.args.get("patient_id")
     limit = request.args.get("limit", 10, type=int)
     from services.sqlalchemy_service import get_patient_safety_assessments
-    flags = get_patient_safety_assessments(patient_id=patient_id, limit=limit)
+
+    if patient_id:
+        if not can_access_patient(g.current_user, patient_id):
+            return forbidden_patient_access(patient_id)
+        flags = get_patient_safety_assessments(patient_id=patient_id, limit=limit)
+    else:
+        allowed = allowed_patient_ids(g.current_user)
+        if allowed is None:  # ADMIN / CLINICIAN see every patient's flags
+            flags = get_patient_safety_assessments(limit=limit)
+        else:
+            flags = []
+            for pid in sorted(allowed):
+                flags.extend(get_patient_safety_assessments(patient_id=pid, limit=limit))
+            flags.sort(key=lambda f: f.get("created_at") or "", reverse=True)
+            flags = flags[:limit]
     return jsonify({"flags": flags, "count": len(flags)})
 
 
@@ -1057,31 +1107,31 @@ def api_get_risk_flags():
 # =============================================================================
 
 @app.route("/api/medicines", methods=["GET"])
+@require_auth()
 def get_medicines():
-    """Get all medicines for the authenticated user/patient, or active regimen list."""
-    from services.sqlalchemy_service import get_session, Patient, MedicationSchedule
-    
-    auth_header = request.headers.get("Authorization")
-    user_id = None
-    if auth_header and auth_header.startswith("Bearer "):
-        try:
-            token = auth_header.split(" ")[1]
-            payload = decode_token(token)
-            if payload:
-                user_id = payload.get("sub")
-        except Exception:
-            pass
+    """Get only the medicines belonging to patients the caller may access."""
+    from services.sqlalchemy_service import get_session, MedicationSchedule
+
+    requested_patient_id = request.args.get("patient_id")
+    if requested_patient_id and not can_access_patient(g.current_user, requested_patient_id):
+        return forbidden_patient_access(requested_patient_id)
+
+    allowed = allowed_patient_ids(g.current_user)
 
     session = get_session()
     try:
         query = session.query(MedicationSchedule).filter(MedicationSchedule.is_active == True)
-        if user_id:
-            patient = session.query(Patient).filter(Patient.user_id == user_id).first()
-            if patient:
-                query = query.filter(MedicationSchedule.patient_id == patient.id)
-            else:
+
+        if requested_patient_id:
+            patient = find_patient(session, requested_patient_id)
+            resolved_id = patient.id if patient else requested_patient_id
+            query = query.filter(MedicationSchedule.patient_id == resolved_id)
+        elif allowed is not None:
+            # PATIENT / CAREGIVER: never fall back to the unscoped regimen list.
+            if not allowed:
                 return jsonify({"medicines": []})
-        
+            query = query.filter(MedicationSchedule.patient_id.in_(allowed))
+
         schedules = query.all()
         medicines = []
         seen = set()
@@ -1203,7 +1253,10 @@ def generate_medicine_qr():
         ).first()
         if not schedule:
             return jsonify({"error": "Medicine not found"}), 404
-        
+
+        if not can_access_patient(g.current_user, schedule.patient_id):
+            return forbidden_patient_access(schedule.patient_id)
+
         if isinstance(schedule.scheduled_times, list):
             times = schedule.scheduled_times
         elif isinstance(schedule.scheduled_times, str):
@@ -1267,22 +1320,57 @@ def generate_medicine_qr():
 @app.route("/api/notifications/register-device", methods=["POST"])
 @require_auth()
 def register_push_device():
-    """Register a device token for push notifications."""
-    from flask import g
+    """Persist a device token (deduped) for the authenticated user."""
+    from services.sqlalchemy_service import (
+        get_session, register_device_token,
+    )
+
     data = request.get_json() or {}
     token = data.get("token")
     platform = data.get("platform", "web")  # web, android, ios
-    
+
     if not token:
         return jsonify({"error": "Device token is required"}), 400
-    
-    # Store token in database (simplified - in production use a DeviceToken model)
-    # For now, just acknowledge
+
+    claims = g.current_user
+    role = str(claims.get("role") or "").strip().upper()
+    subject = claims.get("sub") or claims.get("id")
+
+    session = get_session()
+    try:
+        if role == "PATIENT":
+            patient = find_patient(session, subject)
+            subject_type = "patient"
+            subject_id = patient.id if patient else (subject or "patient_mrs_kulkarni_01")
+        elif role == "CAREGIVER":
+            caregiver = find_caregiver(session, subject)
+            subject_type = "caregiver"
+            subject_id = caregiver.id if caregiver else subject
+        else:
+            subject_type = role.lower() or "staff"
+            subject_id = subject
+    finally:
+        session.close()
+
+    try:
+        record = register_device_token(
+            token=token,
+            subject_type=subject_type,
+            subject_id=subject_id or "",
+            platform=platform,
+            user_id=subject,
+        )
+    except Exception as exc:
+        return jsonify({"error": f"Device registration failed: {exc}"}), 400
+
     return jsonify({
         "message": "Device registered for push notifications",
         "token": token,
-        "platform": platform
-    })
+        "platform": platform,
+        "subject_type": subject_type,
+        "subject_id": subject_id,
+        "created": record["created"],
+    }), 201
 
 
 @app.route("/api/notifications/send-test", methods=["POST"])

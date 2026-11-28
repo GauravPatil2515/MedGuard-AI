@@ -1,0 +1,4 @@
+# Real environment files and secrets stay out of git; the template is source.
+.env
+.env.*
+!.env.example

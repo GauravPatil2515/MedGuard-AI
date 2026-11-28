@@ -17,6 +17,17 @@ running the actual shipped model on real held-out labels.
 Usage::
 
     python3 backend/scripts/calibrate_conformal.py [--cap 200] [--alpha 0.05]
+
+To recalibrate against a different *labelled* dataset folder (same file names
+and schemas as ``models/calibration_data/``)::
+
+    python3 backend/scripts/calibrate_conformal.py \
+        --dataset-dir /path/to/external_labels \
+        --output /path/to/calibration_quantiles.json
+
+``--dataset-dir`` is an alias of ``--data-dir``; both select the folder that
+holds ``herg_fingerprints.npz``, ``tox21.csv``, ``clintox.csv`` and ``bbbp.csv``.
+See ``models/CALIBRATION.md`` for the provenance and caveats of the shipped file.
 """
 
 from __future__ import annotations
@@ -236,7 +247,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--holdout", type=float, default=0.25)
     parser.add_argument("--cap", type=int, default=200,
                         help="max holdout molecules per endpoint (runtime bound)")
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument(
+        "--data-dir", "--dataset-dir", dest="data_dir", type=Path,
+        default=DATA_DIR,
+        help="folder with labelled calibration files (default: models/calibration_data)",
+    )
     parser.add_argument("--models-dir", type=Path, default=MODELS_DIR)
     parser.add_argument("--output", type=Path,
                         default=MODELS_DIR / "calibration_quantiles.json")

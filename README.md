@@ -86,6 +86,10 @@ Most health apps are glorified alarm clocks that remind you to take a pill. **No
 
 ## 🚀 Quickstart Guide
 
+> **Demo-ready web app:** the public landing page (`/landing`) opens the live product, shows real
+> in-app screenshots, and includes an interactive drug-clash sandbox. See [`DEPLOYMENT.md`](DEPLOYMENT.md)
+> for branch, build, publishing, physical bottle label, and secret-handling instructions.
+
 ### Prerequisites
 - Python 3.10+ (3.12 recommended; PyTorch + PyTorch Geometric required for the GNN models)
 - Node.js 18+
