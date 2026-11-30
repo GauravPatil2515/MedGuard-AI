@@ -59,7 +59,9 @@
 - `audit_records`: 21 CFR Part 11 immutable append-only ledger with sequential SHA-256 hash chaining and HMAC-SHA256 signatures.
 
 ### Optional Cache / Pub-Sub: Redis 7
-> Redis is not currently wired into the Flask app; caregiver fan-out uses in-process SSE queues plus Firebase RTDB.
+> Redis 7 is wired into the Flask app for cross-process SSE fan-out and analysis
+> caching (`backend/app.py`, `backend/services/redis_bus.py`, `backend/services/analysis_cache.py`).
+> Local exhibition works without a Redis server: the in-process SSE path is always used.
 - Token blocklist & rate limit counters.
 - Prescription analysis cache (keyed by sorted drug set hash to avoid redundant molecular forward passes).
 - Pub/Sub channels (`caregiver:alerts:<patient_id>`) for real-time SSE dispatch across multiple backend worker processes.
@@ -92,7 +94,7 @@
 
 ## 5. Deployment & Containerization (Docker + CI/CD)
 - **Container Setup**:
-  - `medguard-backend`: Python 3.11/3.12 Flask + Uvicorn/Gunicorn.
+  - `medguard-backend`: Python 3.11/3.12 Flask + Gunicorn (WSGI).
   - `medguard-frontend`: Vite React PWA served via Nginx.
   - `medguard-postgres`: PostgreSQL 16 Alpine with initialized schemas.
   - `medguard-redis`: Redis 7 Alpine for session cache and pub/sub.
