@@ -134,7 +134,7 @@ def scene1_renderer(f, total):
     cards = [
         {"val": "5 to 8+", "lbl": "Daily Prescriptions per Senior", "col": (248, 113, 113)},
         {"val": "₹18,000 Cr", "lbl": "Annual Indian Adverse Drug Cost", "col": (251, 146, 60)},
-        {"val": "1.3 Million", "lbl": "Preventable Hospitalizations", "col": (239, 68, 68)}
+        {"val": "1.3M ADEs", "lbl": "Adverse Drug Events", "col": (239, 68, 68)}
     ]
     for i, c in enumerate(cards):
         cx = 80 + i * 590
