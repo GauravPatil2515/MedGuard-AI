@@ -667,6 +667,7 @@ function AppContent() {
               />} />
               <Route path="/fda" element={<FdaSignalsView
                 API_BASE={API_BASE}
+                patientRecord={patientRecord}
               />} />
               <Route path="/landing" element={<LandingView
                 onNavigateTab={handleNavigateTab}

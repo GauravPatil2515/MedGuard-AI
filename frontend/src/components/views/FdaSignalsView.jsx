@@ -5,10 +5,13 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 
-const WATCHED_DRUGS = ['Metformin', 'Warfarin', 'Amiodarone', 'Combiflam', 'Atorvastatin', 'Pantoprazole'];
+const FALLBACK_DRUGS = ['Warfarin', 'Amiodarone', 'Pantoprazole'];
 
-export default function FdaSignalsView() {
-  const [selectedDrug, setSelectedDrug] = useState('Metformin');
+export default function FdaSignalsView({ patientRecord }) {
+  const WATCHED_DRUGS = patientRecord?.treatments?.length
+    ? [...new Set(patientRecord.treatments.map(t => t.drugName).filter(Boolean))]
+    : FALLBACK_DRUGS;
+  const [selectedDrug, setSelectedDrug] = useState(WATCHED_DRUGS[0]);
   const [fdaData, setFdaData] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -31,21 +34,17 @@ export default function FdaSignalsView() {
     return () => { isMounted = false; };
   }, [selectedDrug]);
 
-  const hasRecalls = fdaData?.recalls && fdaData.recalls.length > 0;
-  const adverseEvents = fdaData?.adverse_events || [
-    { term: 'Nausea & Gastrointestinal Discomfort', count: 1420 },
-    { term: 'Headache & Dizziness', count: 870 },
-    { term: 'Hypoglycemic Episode', count: 340 }
-  ];
+  useEffect(() => {
+    if (!WATCHED_DRUGS.includes(selectedDrug)) setSelectedDrug(WATCHED_DRUGS[0]);
+  }, [patientRecord]);
 
-  const monthlyReports = [
-    { month: 'Jan', val: Math.min(100, Math.max(20, Math.round((fdaData?.total_reports || 420) * 0.12))) },
-    { month: 'Feb', val: Math.min(100, Math.max(25, Math.round((fdaData?.total_reports || 420) * 0.15))) },
-    { month: 'Mar', val: Math.min(100, Math.max(30, Math.round((fdaData?.total_reports || 420) * 0.22))) },
-    { month: 'Apr', val: Math.min(100, Math.max(20, Math.round((fdaData?.total_reports || 420) * 0.18))) },
-    { month: 'May', val: Math.min(100, Math.max(28, Math.round((fdaData?.total_reports || 420) * 0.25))) },
-    { month: 'Jun', val: Math.min(100, Math.max(35, Math.round((fdaData?.total_reports || 420) * 0.28))) }
-  ];
+  const hasRecalls = fdaData?.recalls && fdaData.recalls.length > 0;
+  const adverseEvents = Array.isArray(fdaData?.adverse_events) ? fdaData.adverse_events : [];
+  const reactionBars = adverseEvents.slice(0, 4).map(e => ({
+    label: String(e.reaction || e.term || 'Other').slice(0, 10),
+    count: Number(e.count || 0),
+  }));
+  const maxCount = Math.max(1, ...reactionBars.map(b => b.count));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -150,6 +149,11 @@ export default function FdaSignalsView() {
                     </div>
                   );
                 })}
+                {adverseEvents.length === 0 && (
+                  <div style={{ fontSize: '0.84rem', color: '#64748b' }}>
+                    No FAERS signal data available for this medicine.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -177,12 +181,12 @@ export default function FdaSignalsView() {
                   Recent Adverse Event Reports (FAERS)
                 </h3>
                 <span style={{ fontSize: '0.76rem', color: '#64748b' }}>
-                  Surveillance volume trends across 6-month period
+                  Spontaneous report counts for the top reactions
                 </span>
               </div>
 
               <span className="pill-badge pill-badge-blue">
-                Monthly Volume
+                Top reactions
               </span>
             </div>
 
@@ -199,10 +203,10 @@ export default function FdaSignalsView() {
             }}>
               {/* Y axis numbers */}
               <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%', fontSize: '0.7rem', color: '#94a3b8', paddingRight: '6px' }}>
-                <span>100</span>
-                <span>75</span>
-                <span>50</span>
-                <span>25</span>
+                <span>{maxCount.toLocaleString()}</span>
+                <span>{Math.round(maxCount * 0.75).toLocaleString()}</span>
+                <span>{Math.round(maxCount * 0.5).toLocaleString()}</span>
+                <span>{Math.round(maxCount * 0.25).toLocaleString()}</span>
                 <span>0</span>
               </div>
 
@@ -216,23 +220,29 @@ export default function FdaSignalsView() {
                 borderBottom: '1.5px solid #cbd5e1',
                 paddingBottom: '4px'
               }}>
-                {monthlyReports.map((item, idx) => (
-                  <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                {reactionBars.map((item, idx) => (
+                  <div key={`${item.label}-${idx}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                     <div
                       style={{
                         width: '36px',
-                        height: `${Math.max(12, (item.val / 100) * 150)}px`,
+                        height: `${Math.max(12, (item.count / maxCount) * 150)}px`,
                         background: 'linear-gradient(180deg, #34d399 0%, #15803d 100%)',
                         borderRadius: '8px 8px 0 0',
                         boxShadow: '0 4px 10px rgba(22, 163, 74, 0.25)',
                         transition: 'height 0.4s ease'
                       }}
+                      title={`${item.label}: ${item.count.toLocaleString()} reports`}
                     />
                     <span style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 700 }}>
-                      {item.month}
+                      {item.label}
                     </span>
                   </div>
                 ))}
+                {reactionBars.length === 0 && (
+                  <div style={{ margin: 'auto', color: '#64748b', fontSize: '0.88rem' }}>
+                    No FAERS signal data available for this medicine.
+                  </div>
+                )}
               </div>
             </div>
 
