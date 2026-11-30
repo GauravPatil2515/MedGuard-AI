@@ -14,6 +14,7 @@ export default function CaregiverView({
   onNavigateTab,
   selectedLang = 'mr',
   onEmergencyCall,
+  patientRecord,
 }) {
   const { user } = useAuth();
   const patientId = user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
@@ -44,15 +45,30 @@ export default function CaregiverView({
       setOffline(failed || [adherence, caregivers].some(
         (r) => r && r.source === 'offline_fallback'
       ));
-      setTodayDoses(doses || []);
-      setAdherenceList(adherence ? [{
+      // The patient record is the single source of truth for doses and adherence.
+      // Backend schedules remain a fallback for accounts that have no local record.
+      const localDoses = patientRecord?.todayDoses || [];
+      const localAdherence = patientRecord?.adherenceSummary || [];
+      const resolvedDoses = localDoses.length > 0
+        ? localDoses.map((d) => ({
+            id: d.id,
+            schedule_id: d.treatmentId || d.id,
+            drug_name: d.drugName,
+            dosage: d.dosage,
+            scheduled_time: d.scheduledTime,
+            status: d.status,
+            criticality: d.criticality || 'MEDIUM',
+          }))
+        : (doses || []);
+      setTodayDoses(resolvedDoses);
+      setAdherenceList(localAdherence.length > 0 ? localAdherence : (adherence ? [{
         treatmentId: 'overall',
         drugName: 'All Medications',
         dosesTaken: adherence.taken,
         totalScheduled: adherence.total_doses,
         percentTaken: adherence.adherence_rate,
         currentStreak: 0,
-      }] : []);
+      }] : []));
       if (caregivers && caregivers.length > 0) {
         setCaregiverInfo({
           name: caregivers[0].name || 'Primary Caregiver',
@@ -67,7 +83,7 @@ export default function CaregiverView({
     } finally {
       setLoading(false);
     }
-  }, [patientId]);
+  }, [patientId, patientRecord]);
 
   useEffect(() => {
     fetchCaregiverData();
@@ -77,6 +93,9 @@ export default function CaregiverView({
   const anyMissedDose = todayDoses.find(d => d.status === 'MISSED');
   const pendingDoses = todayDoses.filter(d => d.status === 'PENDING' || d.status === 'SCHEDULED');
   const takenDoses = todayDoses.filter(d => d.status === 'TAKEN');
+  const activeRiskCount = (patientRecord?.riskEvents || []).filter(
+    r => r.status === 'unresolved' || r.status === 'acknowledged'
+  ).length;
 
   const avgAdherence = adherenceList.length > 0 
     ? Math.round(adherenceList.reduce((sum, a) => sum + (a.percentTaken || 0), 0) / adherenceList.length)
@@ -84,7 +103,9 @@ export default function CaregiverView({
 
   const handleCallPatient = () => {
     setPatientCalled(true);
-    window.location.href = "tel:+919820011223";
+    window.location.href = caregiverInfo?.phone
+      ? `tel:${caregiverInfo.phone.replace(/[^\d+]/g, '')}`
+      : 'tel:108';
     setTimeout(() => setPatientCalled(false), 5000);
   };
 
@@ -255,23 +276,25 @@ export default function CaregiverView({
           ) : (
             <div className="mg-card" style={{
               padding: '24px',
-              background: 'var(--mg-success-soft)',
-              borderColor: 'rgba(22, 101, 52, 0.2)',
+              background: activeRiskCount > 0 ? 'var(--mg-warning-soft)' : 'var(--mg-success-soft)',
+              borderColor: activeRiskCount > 0 ? 'var(--mg-warning-border)' : 'rgba(22, 101, 52, 0.2)',
               display: 'flex', alignItems: 'center', gap: '16px'
             }}>
               <div style={{
                 width: '48px', height: '48px', borderRadius: '50%',
-                background: 'var(--mg-accent-soft)', color: 'var(--mg-accent)',
+                background: activeRiskCount > 0 ? 'var(--mg-warning-soft)' : 'var(--mg-accent-soft)',
+                color: activeRiskCount > 0 ? 'var(--mg-warning)' : 'var(--mg-accent)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
               }}>
                 <ShieldCheck size={24} />
               </div>
               <div>
                 <strong style={{ fontSize: '1.1rem', color: 'var(--mg-primary)' }}>
-                  All Medications On Track
+                  {activeRiskCount > 0 ? 'Known Interactions Under Monitoring' : 'All Medications On Track'}
                 </strong>
                 <p style={{ margin: '4px 0 0 0', color: 'var(--mg-text-muted)', fontSize: '0.9rem' }}>
                   {takenDoses.length} dose{takenDoses.length !== 1 ? 's' : ''} taken today. {pendingDoses.length} pending as scheduled.
+                  {activeRiskCount > 0 && ` ${activeRiskCount} interaction${activeRiskCount !== 1 ? 's' : ''} needs follow-up in Safety.`}
                 </p>
               </div>
             </div>
@@ -363,7 +386,7 @@ export default function CaregiverView({
               {todayDoses.length > 0 ? (
                 todayDoses.map((dose, idx) => (
                   <div 
-                    key={dose.id || dose.schedule_id + idx}
+                    key={`${dose.id || dose.schedule_id || 'dose'}-${idx}`}
                     style={{
                       display: 'flex', gap: '12px', alignItems: 'center',
                       paddingBottom: idx < todayDoses.length - 1 ? '12px' : '0',

@@ -125,7 +125,7 @@ function AppContent() {
   const demoMode = isDemoMode();
   
   const [activeTab, setActiveTab] = useState('home');
-  const [selectedLang, setSelectedLang] = useState('mr');
+  const [selectedLang, setSelectedLang] = useState('en');
   const [isBackendHealthy, setIsBackendHealthy] = useState(true);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
   const [caregiverAlert, setCaregiverAlert] = useState(null);
@@ -147,7 +147,8 @@ function AppContent() {
 
   // Emergency call handler
   const handleEmergencyCall = () => {
-    window.location.href = "tel:+919820011223";
+    // India's national emergency number; no fabricated caregiver number.
+    window.location.href = 'tel:108';
   };
 
   const handleSignOut = () => {
@@ -490,6 +491,7 @@ function AppContent() {
             onNavigateTab={handleNavigateTab}
             selectedLang={selectedLang}
             onEmergencyCall={handleEmergencyCall}
+            patientRecord={patientRecord}
           />
         </main>
       </div>
@@ -598,14 +600,16 @@ function AppContent() {
         {/* Admin Scanner View - ADMIN and CLINICIAN only */}
         {isStaff && (
           <ProtectedRoute allowedRoles={['ADMIN', 'CLINICIAN']}>
-            <AdminScannerView
-              onNavigateTab={handleNavigateTab}
-              selectedLang={selectedLang}
-              onAddTreatment={handleAddTreatment}
-              onRefreshRecord={refreshRecord}
-              API_BASE={API_BASE}
-              patientName={patientData.patient_name}
-            />
+            <Routes>
+              <Route path="*" element={<AdminScannerView
+                onNavigateTab={handleNavigateTab}
+                selectedLang={selectedLang}
+                onAddTreatment={handleAddTreatment}
+                onRefreshRecord={refreshRecord}
+                API_BASE={API_BASE}
+                patientName={patientData.patient_name}
+              />} />
+            </Routes>
           </ProtectedRoute>
         )}
 
@@ -625,11 +629,13 @@ function AppContent() {
               <Route path="/scanner" element={<ScannerView
                 onNavigateTab={handleNavigateTab}
                 onRefreshRecord={refreshRecord}
+                patientRecord={patientRecord}
               />} />
               <Route path="/caregiver" element={<CaregiverView
                 onNavigateTab={handleNavigateTab}
                 selectedLang={selectedLang}
                 onEmergencyCall={handleEmergencyCall}
+                patientRecord={patientRecord}
               />} />
               <Route path="/copilot" element={<CopilotView
                 patientRecord={patientRecord}
@@ -646,6 +652,8 @@ function AppContent() {
               <Route path="/adherence" element={<AdherenceView
                 onNavigateTab={handleNavigateTab}
                 selectedLang={selectedLang}
+                patientRecord={patientRecord}
+                onDoseAction={handleDoseAction}
               />} />
               <Route path="/medications" element={<MedicationsView
                 patientData={patientData}
@@ -685,6 +693,7 @@ function AppContent() {
           onSelectTab={handleNavigateTab}
           selectedLang={selectedLang}
           onOpenAuditLedger={() => setIsAuditModalOpen(true)}
+          onSignOut={handleSignOut}
         />
       )}
 

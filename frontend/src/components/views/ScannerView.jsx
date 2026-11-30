@@ -7,16 +7,18 @@ import { Html5Qrcode } from 'html5-qrcode';
 import PageHeader from '../ui/PageHeader';
 import Section from '../ui/Section';
 import StatusBadge from '../ui/StatusBadge';
-import { parseQRData, formatMedicineForDisplay } from '../../lib/qrGenerator';
+import { parseQRData, formatMedicineForDisplay, generateSignedQRCode } from '../../lib/qrGenerator';
 import { recognizePrescriptionImage } from '../../lib/ocrService';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { getApiBase } from '../../lib/api';
 
 let html5QrCodeScanner = null;
 
 export default function ScannerView({
   onNavigateTab,
-  onRefreshRecord
+  onRefreshRecord,
+  patientRecord
 }) {
   const { user } = useAuth();
   const patientId = user?.id;
@@ -37,6 +39,18 @@ export default function ScannerView({
   const [qrCodeData, setQrCodeData] = useState(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // The patient's own regimen is the source of truth for "Your Medicines".
+  // Backend medicine inventory is reference data only and can contain test rows.
+  const displayMedicines = (patientRecord?.treatments?.length
+    ? patientRecord.treatments.map(t => ({
+        id: t.id,
+        name: t.drugName,
+        dosage: t.dosage,
+        frequency: t.frequency,
+        times: t.timesOfDay || [],
+      }))
+    : medicines).filter(m => !/^\s*test/i.test(String(m?.name || '')));
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -279,9 +293,9 @@ export default function ScannerView({
     }
   };
 
-  const handleGenerateQR = async (medicineId) => {
+  const handleGenerateQR = async (medicine) => {
     try {
-      const res = await api.generateQR(medicineId);
+      const res = await generateSignedQRCode(medicine, getApiBase());
       setQrCodeData(res);
       setQrModalOpen(true);
     } catch (err) {
@@ -577,16 +591,16 @@ export default function ScannerView({
           </Section>
         )}
 
-        {medicines.length > 0 && !scannedMedicine && !extractedData && (
+        {displayMedicines.length > 0 && !scannedMedicine && !extractedData && (
           <Section title="Your Medicines" style={{ marginTop: '0' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
-              {medicines.map(med => (
+              {displayMedicines.map(med => (
                 <div key={med.id} className="mg-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div style={{ fontWeight: 700, color: 'var(--mg-text-main)' }}>{med.name}</div>
                   <div style={{ fontSize: '0.85rem', color: 'var(--mg-text-muted)' }}>{med.dosage} • {med.frequency}</div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--mg-text-muted)' }}>{med.times?.[0] || ''}</div>
                   <button
-                    onClick={() => handleGenerateQR(med.id)}
+                    onClick={() => handleGenerateQR(med)}
                     className="btn-ghost"
                     style={{ padding: '8px 12px', fontSize: '0.85rem', alignSelf: 'flex-start' }}
                   >

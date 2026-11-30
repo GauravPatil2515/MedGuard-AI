@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Pill, QrCode, Users, Sparkles, Grid, X, Calendar, Dna, Activity, FileText, Shield } from 'lucide-react';
+import { Pill, QrCode, Users, Sparkles, Grid, X, Calendar, Dna, Activity, FileText, Shield, LogOut } from 'lucide-react';
 import { t } from '../../lib/i18n';
 
-export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'mr', onOpenAuditLedger }) {
+export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'en', onOpenAuditLedger, onSignOut }) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const mainItems = [
@@ -20,7 +20,8 @@ export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'mr',
     { id: 'molecular', label: "Molecular Safety GNN", icon: Dna, desc: "hERG, Tox21 & ClinTox" },
     { id: 'fda', label: "FDA FAERS Recalls", icon: Activity, desc: "Post-market surveillance signals" },
     { id: 'landing', label: "Clinical Overview", icon: FileText, desc: "Interactive DDI showcase" },
-    { id: 'audit', label: "21 CFR Part 11 Ledger", icon: Shield, desc: "Tamper-evident audit trail" }
+    { id: 'audit', label: "21 CFR Part 11 Ledger", icon: Shield, desc: "Tamper-evident audit trail" },
+    { id: 'signout', label: "Sign Out", icon: LogOut, desc: "Switch account or role" }
   ];
 
   const handleItemClick = (item) => {
@@ -40,6 +41,8 @@ export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'mr',
     setIsMoreOpen(false);
     if (item.id === 'audit') {
       if (onOpenAuditLedger) onOpenAuditLedger();
+    } else if (item.id === 'signout') {
+      if (onSignOut) onSignOut();
     } else if (onSelectTab) {
       onSelectTab(item.id);
     }

@@ -6,7 +6,7 @@ export default function AppHeader({
   activeTab,
   setActiveTab,
   patientName = "Mrs. Kulkarni",
-  selectedLang = "mr",
+  selectedLang = "en",
   setSelectedLang,
   isBackendHealthy = true,
   criticalAlertCount = 0,
@@ -218,7 +218,7 @@ export default function AppHeader({
 
           </div>
 
-          {roleSelector}
+          <div className="header-role">{roleSelector}</div>
         </div>
 
         {/* Right: Language Selector + Emergency + Patient Status */}
@@ -304,7 +304,8 @@ export default function AppHeader({
           </button>
 
           {/* Patient Indicator - Full badge on desktop, pulse dot on mobile */}
-          <div 
+          <div
+            className="header-patient"
             onClick={() => handleSelectTab('home')}
             style={{
               display: 'flex',

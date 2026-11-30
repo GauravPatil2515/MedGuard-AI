@@ -147,6 +147,18 @@ export default function DashboardView({
   const takenCount = takenDoses.length;
   const adherenceRate = doses.length > 0 ? Math.round((takenCount / doses.length) * 100) : 100;
   const unresolvedRisks = riskEvents.filter(r => r.status === 'unresolved');
+  const acknowledgedRisks = riskEvents.filter(r => r.status === 'acknowledged');
+  const regimenCount = patientRecord?.treatments?.length || medicines.length || 0;
+  const missedCount = doses.filter(d => d.status === 'MISSED').length;
+  const adherenceTotals = (patientRecord?.adherenceSummary || []).reduce(
+    (acc, a) => ({ taken: acc.taken + (a.dosesTaken || 0), total: acc.total + (a.totalScheduled || 0) }),
+    { taken: 0, total: 0 }
+  );
+  const overviewTaken = adherenceTotals.total > 0 ? adherenceTotals.taken : adherence?.taken;
+  const overviewTotal = adherenceTotals.total > 0 ? adherenceTotals.total : adherence?.total_doses;
+  const overviewRate = adherenceTotals.total > 0
+    ? Math.round((adherenceTotals.taken / adherenceTotals.total) * 100)
+    : adherence?.adherence_rate;
   // The next clinically critical pending dose is the one worth voice-confirming.
   const dominantDose = pendingDoses.find(d => d.criticality === 'HIGH') || pendingDoses[0];
 
@@ -376,25 +388,30 @@ export default function DashboardView({
         </div>
       )}
 
-      {/* All Clear Banner */}
+      {/* Risk state: acknowledged risks are still active clinical monitoring, not an all-clear */}
       {unresolvedRisks.length === 0 && doses.length > 0 && !offline && (
         <div className="mg-card" style={{
           padding: '14px 20px',
-          background: 'var(--mg-success-soft)',
-          borderColor: 'rgba(22, 101, 52, 0.2)',
+          background: acknowledgedRisks.length > 0 ? 'var(--mg-warning-soft)' : 'var(--mg-success-soft)',
+          borderColor: acknowledgedRisks.length > 0 ? 'var(--mg-warning-border)' : 'rgba(22, 101, 52, 0.2)',
           display: 'flex', alignItems: 'center', gap: '12px'
         }}>
           <div style={{
             width: '36px', height: '36px', borderRadius: '50%',
-            background: 'var(--mg-accent-soft)', color: 'var(--mg-accent)',
+            background: acknowledgedRisks.length > 0 ? '#fef3c7' : 'var(--mg-accent-soft)',
+            color: acknowledgedRisks.length > 0 ? 'var(--mg-warning)' : 'var(--mg-accent)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
           }}>
             <ShieldCheck size={18} />
           </div>
           <div>
-            <strong style={{ fontSize: '1rem', color: 'var(--mg-primary)' }}>All Medications Safe Today</strong>
+            <strong style={{ fontSize: '1rem', color: 'var(--mg-primary)' }}>
+              {acknowledgedRisks.length > 0 ? 'Known Interactions Under Monitoring' : 'No Known Interactions Today'}
+            </strong>
             <span style={{ marginLeft: '8px', color: 'var(--mg-text-muted)', fontSize: '0.9rem' }}>
-              No harmful combinations detected among {medicines.length} medications
+              {acknowledgedRisks.length > 0
+                ? `${acknowledgedRisks.length} acknowledged interaction${acknowledgedRisks.length !== 1 ? 's' : ''} across ${regimenCount} medicines — follow the Safety plan.`
+                : `No harmful combinations detected among ${regimenCount} medicines.`}
             </span>
           </div>
         </div>
@@ -485,7 +502,9 @@ export default function DashboardView({
                     {takenCount} of {doses.length} doses {t('taken', selectedLang).toLowerCase()}
                   </div>
                   <div style={{ fontSize: '0.85rem', color: 'var(--mg-text-muted)' }}>
-                    {adherenceRate >= 90 ? 'Excellent! Keep it up' : adherenceRate >= 70 ? 'Good — try not to miss any more' : '⚠️ Several doses missed today'}
+                    {missedCount > 0
+                      ? `⚠️ ${missedCount} dose${missedCount !== 1 ? 's' : ''} missed today`
+                      : adherenceRate >= 90 ? 'Excellent! Keep it up' : 'On track — keep it up'}
                   </div>
                 </div>
               </div>
@@ -503,7 +522,7 @@ export default function DashboardView({
             {adherence && adherence.heatmap && (
               <div style={{ marginTop: '8px', paddingTop: '16px', borderTop: '1px solid var(--mg-card-border)' }}>
                 <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--mg-text-main)', marginBottom: '8px' }}>
-                  30-Day Overview: {adherence.adherence_rate}% ({adherence.taken}/{adherence.total_doses} taken)
+                  30-Day Overview: {overviewRate}% ({overviewTaken}/{overviewTotal} taken)
                 </div>
                 <div style={{ display: 'flex', gap: '2px', flexWrap: 'wrap', maxHeight: '80px', overflowY: 'auto' }}>
                   {Object.entries(adherence.heatmap)

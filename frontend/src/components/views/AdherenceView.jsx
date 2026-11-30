@@ -17,7 +17,7 @@ const DEMO_DOSES = [
   { id: 4, schedule_id: 'demo-4', time: '10:00 PM', drug: 'Atorvastatin 40mg', meal: 'Bedtime', taken: false },
 ];
 
-export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
+export default function AdherenceView({ onNavigateTab, selectedLang = 'mr', patientRecord, onDoseAction }) {
   const { user } = useAuth();
   const patientId = user?.patient_id || user?.id || 'patient_mrs_kulkarni_01';
 
@@ -40,7 +40,18 @@ export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
       const isOffline = failed || (adherence && adherence.source === 'offline_fallback');
       setOffline(Boolean(isOffline));
 
-      if (todayDoses && todayDoses.length > 0) {
+      const localDoses = patientRecord?.todayDoses || [];
+      if (localDoses.length > 0) {
+        setDoses(localDoses.map((d) => ({
+          id: d.id,
+          schedule_id: d.treatmentId || d.id,
+          time: d.scheduledTime || '',
+          drug: `${d.drugName || ''} ${d.dosage || ''}`.trim(),
+          meal: d.timing || 'With meal',
+          taken: d.status === 'TAKEN',
+          highPriority: (d.criticality || '').toUpperCase() === 'HIGH',
+        })));
+      } else if (todayDoses && todayDoses.length > 0) {
         setDoses(todayDoses.map((d, idx) => ({
           id: d.id || d.schedule_id || idx + 1,
           schedule_id: d.schedule_id || d.id,
@@ -65,7 +76,7 @@ export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [patientId, edgeMode]);
+  }, [patientId, edgeMode, patientRecord]);
 
   useEffect(() => {
     fetchAdherence();
@@ -77,6 +88,10 @@ export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
     // Optimistic UI update
     setDoses(prev => prev.map(d => d.id === item.id ? { ...d, taken: !d.taken } : d));
 
+    if (onDoseAction && patientRecord) {
+      await onDoseAction(item.id, newStatus);
+      return;
+    }
     try {
       await api.logDose({
         patient_id: patientId,
@@ -96,9 +111,14 @@ export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
   const takenCount = doses.filter(d => d.taken).length;
   const totalCount = doses.length || 1;
   const adherencePct = ((takenCount / totalCount) * 100).toFixed(1);
-  const thirtyDayIndex = adherenceData?.adherence_rate != null 
-    ? Number(adherenceData.adherence_rate).toFixed(1) 
-    : (adherenceData?.rate ? (adherenceData.rate * 100).toFixed(1) : adherencePct);
+  const localSummary = patientRecord?.adherenceSummary || [];
+  const thirtyDayIndex = localSummary.length > 0
+    ? Number((localSummary.reduce((sum, a) => sum + (a.percentTaken || 0), 0) / localSummary.length).toFixed(1))
+    : adherenceData?.adherence_rate != null
+      ? Number(adherenceData.adherence_rate).toFixed(1)
+      : adherenceData?.rate
+        ? (adherenceData.rate * 100).toFixed(1)
+        : adherencePct;
 
   const heatmapEntries = React.useMemo(() => {
     if (!adherenceData?.heatmap) return [];
@@ -310,9 +330,9 @@ export default function AdherenceView({ onNavigateTab, selectedLang = 'mr' }) {
 
               {/* Doses List */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {doses.map((item) => (
+                {doses.map((item, idx) => (
                   <div
-                    key={item.id}
+                    key={`${item.id}-${idx}`}
                     onClick={() => toggleDose(item)}
                     style={{
                       background: '#ffffff',

@@ -283,7 +283,7 @@ body {
   box-sizing: border-box;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1120px) {
   .app-shell {
     padding: 16px 14px calc(115px + env(safe-area-inset-bottom, 16px)) 14px !important; /* Full clearance for elevated mobile dock */
   }
@@ -292,8 +292,16 @@ body {
   }
 }
 
-@media (min-width: 769px) {
+@media (min-width: 1121px) {
   .mobile-only {
+    display: none !important;
+  }
+}
+
+/* Small phones: keep the essential controls, move role/patient badges out of the header */
+@media (max-width: 640px) {
+  .header-role,
+  .header-patient {
     display: none !important;
   }
 }
