@@ -152,25 +152,26 @@ export default function BottomNav({ activeTab, onSelectTab, selectedLang = 'en',
         )}
       </AnimatePresence>
 
-      {/* Fixed Mobile Bottom Dock */}
+      {/* Floating Capsule Mobile Bottom Dock */}
       <nav 
         className="mobile-bottom-dock mobile-only" 
         style={{
           position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: '74px',
-          background: 'rgba(255, 255, 255, 0.95)',
+          bottom: '14px',
+          left: '14px',
+          right: '14px',
+          height: '68px',
+          borderRadius: '999px',
+          background: 'rgba(255, 255, 255, 0.96)',
           backdropFilter: 'blur(20px)',
           WebkitBackdropFilter: 'blur(20px)',
-          borderTop: '1px solid rgba(230, 234, 230, 0.9)',
+          border: '1px solid rgba(230, 234, 230, 0.95)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 10px env(safe-area-inset-bottom, 8px) 10px',
+          padding: '0 10px',
           zIndex: 999,
-          boxShadow: '0 -4px 20px rgba(13, 56, 44, 0.06)'
+          boxShadow: '0 14px 36px rgba(13, 56, 44, 0.14)'
         }}
       >
         {mainItems.map((item) => {
