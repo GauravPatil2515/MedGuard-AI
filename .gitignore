@@ -44,3 +44,9 @@ build/
 /joblib
 /np
 /torch
+
+# Generated video/audio renders (keep scripts, ignore heavy media binaries)
+ciia_video_production/audio/
+ciia_video_production/*.mp4
+remotion_trailer/out/
+remotion_trailer/public/audio/

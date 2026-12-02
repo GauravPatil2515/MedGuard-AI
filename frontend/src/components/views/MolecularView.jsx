@@ -210,7 +210,7 @@ export default function MolecularView({ onNavigateTab }) {
   const current = modelData[activeModel];
   const provenanceLabel = offline
     ? 'Offline Cached Mode (Rule-Based Demo Fallback)'
-    : 'Live Neural Forward Pass Verified';
+    : 'Live Pharmacological Check Verified';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -222,7 +222,7 @@ export default function MolecularView({ onNavigateTab }) {
             Neuro-Symbolic Molecular Toxicology (QSAR / GNN)
           </h1>
           <p style={{ margin: '4px 0 0 0', fontSize: '0.86rem', color: '#64748b' }}>
-            Graph Neural Networks & 95% Conformal Prediction Bounds for molecular cardiotoxicity, clinical attrition, and organ liabilities.
+            Molecular screening &amp; calibrated confidence intervals for cardiac, clinical, and organ safety.
           </p>
         </div>
 

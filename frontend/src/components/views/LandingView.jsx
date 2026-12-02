@@ -141,7 +141,7 @@ export default function LandingView({ onNavigateTab }) {
 
   const openApp = () => {
     if (onNavigateTab) onNavigateTab('login');
-    else window.location.href = '/login';
+    else window.location.href = `${import.meta.env.BASE_URL}?login=1`;
   };
 
   const tagClass = `landing-tag landing-tag--${check.status === 'checking' ? scenario.level : check.status}`;

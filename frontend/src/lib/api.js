@@ -11,7 +11,11 @@
 export function isStaticFirebaseHost() {
   if (typeof window === 'undefined') return false;
   const { hostname } = window.location;
-  return hostname.endsWith('.web.app') || hostname.endsWith('.firebaseapp.com');
+  return (
+    hostname.endsWith('.web.app') ||
+    hostname.endsWith('.firebaseapp.com') ||
+    hostname.endsWith('.github.io')
+  );
 }
 
 /**

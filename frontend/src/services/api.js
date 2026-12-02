@@ -80,7 +80,7 @@ class ApiService {
         if (retryRes.ok) return withSource(await retryRes.json(), 'backend_ml');
       } else {
         this.clearTokens();
-        window.location.href = '/login';
+        window.location.href = `${import.meta.env.BASE_URL}?login=1`;
         throw new Error('Session expired');
       }
     }

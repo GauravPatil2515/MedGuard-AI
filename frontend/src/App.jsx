@@ -468,17 +468,49 @@ function AppContent() {
                 }}>{t('demoBadge', selectedLang)}</span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="btn-ghost"
-              style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-            >
-              Sign Out
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <select
+                value={selectedLang}
+                onChange={(e) => setSelectedLang(e.target.value)}
+                aria-label="Select language"
+                style={{
+                  padding: '6px 10px', borderRadius: 'var(--radius-full)',
+                  border: '1px solid var(--mg-card-border)', background: '#fff',
+                  fontSize: '0.8rem', fontWeight: 600, color: 'var(--mg-text-main)'
+                }}
+              >
+                <option value="mr">मराठी</option>
+                <option value="hi">हिंदी</option>
+                <option value="en">English</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setIsAuditModalOpen(true)}
+                className="btn-ghost"
+                style={{ padding: '7px 12px', fontSize: '0.8rem' }}
+              >
+                Audit Ledger
+              </button>
+              <button
+                type="button"
+                onClick={handleEmergencyCall}
+                className="btn-danger"
+                style={{ padding: '7px 12px', fontSize: '0.8rem' }}
+              >
+                108 SOS
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="btn-ghost"
+                style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
         </header>
-        <main className="app-shell" style={{ width: '100%', maxWidth: '1280px', margin: '0 auto', padding: '24px 16px' }}>
+        <main className="app-shell">
           {caregiverAlert && (
             <div role="alert" className="mg-card" style={{
               padding: '14px 18px', marginBottom: '20px',
@@ -490,13 +522,20 @@ function AppContent() {
               <button type="button" className="btn-ghost" onClick={() => setCaregiverAlert(null)}>Dismiss</button>
             </div>
           )}
-          <CaregiverView
-            onNavigateTab={handleNavigateTab}
-            selectedLang={selectedLang}
-            onEmergencyCall={handleEmergencyCall}
-            patientRecord={patientRecord}
-          />
+          <div className="mg-page-enter">
+            <CaregiverView
+              onNavigateTab={handleNavigateTab}
+              selectedLang={selectedLang}
+              onEmergencyCall={handleEmergencyCall}
+              patientRecord={patientRecord}
+            />
+          </div>
         </main>
+        <AuditLedgerModal
+          isOpen={isAuditModalOpen}
+          onClose={() => setIsAuditModalOpen(false)}
+          API_BASE={API_BASE}
+        />
       </div>
     );
   }
