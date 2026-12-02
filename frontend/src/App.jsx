@@ -433,6 +433,13 @@ function AppContent() {
     );
   };
 
+  // Normalize URL when already authenticated on /login
+  useEffect(() => {
+    if (isAuthenticated && location.pathname === '/login') {
+      navigate(isCaregiver ? '/caregiver' : isStaff ? '/admin' : '/', { replace: true });
+    }
+  }, [isAuthenticated, isCaregiver, isStaff, location.pathname, navigate]);
+
   // CAREGIVER is a monitoring role: no patient dose-taking UI or bottom dock.
   if (isCaregiver && isAuthenticated) {
     return (
@@ -442,23 +449,23 @@ function AppContent() {
           background: 'var(--mg-card)', borderBottom: '1px solid var(--mg-card-border)'
         }}>
           <div style={{
-            maxWidth: '1280px', margin: '0 auto', padding: '0 16px', height: '64px',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px'
+            maxWidth: '1280px', margin: '0 auto', padding: '10px 16px', minHeight: '64px',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <div style={{
-                width: '36px', height: '36px', borderRadius: '10px',
+                width: '34px', height: '34px', borderRadius: '10px', flexShrink: 0,
                 background: 'var(--mg-primary)', color: '#ffffff',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontWeight: 800, fontSize: '0.8rem'
+                fontWeight: 800, fontSize: '0.78rem'
               }}>CG</div>
-              <strong style={{ fontSize: '1.1rem', color: 'var(--mg-text-main)' }}>
+              <strong style={{ fontSize: '1rem', color: 'var(--mg-text-main)', whiteSpace: 'nowrap' }}>
                 {t('caregiver', selectedLang)}
               </strong>
               <span style={{
-                fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em',
+                fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.04em',
                 padding: '3px 8px', borderRadius: 'var(--radius-full)',
-                background: 'var(--mg-accent-soft)', color: 'var(--mg-primary)'
+                background: 'var(--mg-accent-soft)', color: 'var(--mg-primary)', whiteSpace: 'nowrap'
               }}>CAREGIVER</span>
               {demoMode && (
                 <span style={{
@@ -495,7 +502,7 @@ function AppContent() {
                 type="button"
                 onClick={handleEmergencyCall}
                 className="btn-danger"
-                style={{ padding: '7px 12px', fontSize: '0.8rem' }}
+                style={{ padding: '7px 12px', fontSize: '0.8rem', borderRadius: 'var(--radius-full)', whiteSpace: 'nowrap' }}
               >
                 108 SOS
               </button>

@@ -371,10 +371,10 @@ export default function DashboardView({
       {/* Subtle 4-Step Care Strip */}
       <div className="mg-quick-strip">
         {[
-          { step: 'Scan Cap', desc: 'Verify prescription', tab: 'scanner', icon: QrCode },
-          { step: 'Safety Check', desc: 'Clashes & heart risk', tab: 'safety', icon: ShieldCheck },
-          { step: 'Care Guide', desc: 'Ask in plain words', tab: 'copilot', icon: Volume2 },
-          { step: 'Family Loop', desc: 'Caregiver updates', tab: 'caregiver', icon: Users },
+          { step: 'Scan Cap', desc: 'Scan bottle', tab: 'scanner', icon: QrCode },
+          { step: 'Safety Check', desc: 'Clashes & risk', tab: 'safety', icon: ShieldCheck },
+          { step: 'Care Guide', desc: 'Plain words', tab: 'copilot', icon: Volume2 },
+          { step: 'Family Loop', desc: 'Family alerts', tab: 'caregiver', icon: Users },
         ].map(({ step, desc, tab, icon: Icon }) => (
           <button
             key={tab}

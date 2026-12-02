@@ -69,7 +69,17 @@ export default function CaregiverView({
         percentTaken: adherence.adherence_rate,
         currentStreak: 0,
       }] : []));
-      if (caregivers && caregivers.length > 0) {
+      const activeCaregiverName = user?.role === 'CAREGIVER' && user?.full_name
+        ? user.full_name.replace(/\s*\(Caregiver\)\s*/i, '')
+        : null;
+      if (activeCaregiverName) {
+        setCaregiverInfo({
+          name: activeCaregiverName,
+          relation: 'Son (Primary Guardian)',
+          phone: '+91 98201 23456',
+          email: user.email || 'caregiver@medguard.ai',
+        });
+      } else if (caregivers && caregivers.length > 0) {
         setCaregiverInfo({
           name: caregivers[0].name || 'Primary Caregiver',
           relation: caregivers[0].relation || 'Family',
@@ -193,18 +203,19 @@ export default function CaregiverView({
               color: '#ffffff',
               fontWeight: 800, fontSize: '1.25rem',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
+              flexShrink: 0,
               boxShadow: '0 4px 12px rgba(13, 56, 44, 0.2)'
             }}>
               {caregiverInfo?.name ? caregiverInfo.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'CG'}
             </div>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <h3 style={{ margin: '0 0 4px 0', fontSize: '1.1rem', fontWeight: 700, color: 'var(--mg-text-main)' }}>
                 {caregiverInfo?.name || 'Primary Caregiver'}
               </h3>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--mg-text-muted)', fontSize: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', color: 'var(--mg-text-muted)', fontSize: '0.85rem' }}>
                 <span>{caregiverInfo?.relation || 'Family'}</span>
                 {caregiverInfo?.phone && (
-                  <><span>•</span><span>{caregiverInfo.phone}</span></>
+                  <><span>•</span><span style={{ whiteSpace: 'nowrap' }}>{caregiverInfo.phone}</span></>
                 )}
               </div>
             </div>

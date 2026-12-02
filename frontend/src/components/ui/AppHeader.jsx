@@ -130,7 +130,9 @@ export default function AppHeader({
                     transition: 'all 0.16s ease',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '5px'
+                    gap: '5px',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
                   }}
                 >
                   {Icon && <Icon size={14} />}
@@ -155,7 +157,9 @@ export default function AppHeader({
                   transition: 'all 0.16s ease',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '4px'
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
                 }}
               >
                 <span>Clinical Suite</span>

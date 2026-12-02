@@ -1056,6 +1056,11 @@ body {
     --landing-muted: #a9bfc8;
     --landing-canvas: #0b171c;
   }
+  .landing-page .mg-card {
+    background: var(--landing-card);
+    color: var(--landing-ink);
+    border-color: var(--landing-border);
+  }
   .landing-tag--critical { color: #fca5a5; }
   .landing-tag--high { color: #fcd34d; }
   .landing-tag--safe { color: #86efac; }
