@@ -48,7 +48,7 @@ export default function AppHeader({
   const suiteTabs = [
     { id: 'adherence', label: "Adherence Hub & Streak", icon: Calendar, desc: "30-day compliance heatmap" },
     { id: 'medications', label: "Medication Regimen", icon: Pill, desc: "Schedule manager & pill counter" },
-    { id: 'molecular', label: "Molecular Safety (GNNs)", icon: Dna, desc: "hERG, Tox21, ClinTox & BBBP" },
+    { id: 'molecular', label: "Molecular Safety", icon: Dna, desc: "Cardiac & pathway screening" },
     { id: 'fda', label: "FDA FAERS Signals", icon: Activity, desc: "Post-market surveillance & recalls" },
     { id: 'landing', label: "Clinical Architecture", icon: FileText, desc: "Interactive DDI showcase" },
     { id: 'audit', label: "21 CFR Part 11 Audit Ledger", icon: Shield, desc: "Tamper-evident hash chain" }

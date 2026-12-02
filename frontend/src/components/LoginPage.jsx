@@ -397,14 +397,14 @@ export default function LoginPage({ onLoginSuccess, onBackToTour }) {
           </button>
         </form>
 
-        {/* Demo Quick Access */}
+        {/* Subtle Role-Based Sign-In */}
         <div style={{
           marginTop: '24px', padding: '16px',
           background: '#f0fdf4', border: '1px solid #bbf7d0',
-          borderRadius: '12px', textAlign: 'center'
+          borderRadius: '16px', textAlign: 'center'
         }}>
-          <p style={{ margin: '0 0 10px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--mg-primary)' }}>
-            ⚡ Quick Demo Access
+          <p style={{ margin: '0 0 10px', fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--mg-primary)' }}>
+            Continue by Role
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <button
