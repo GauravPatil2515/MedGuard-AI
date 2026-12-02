@@ -616,7 +616,8 @@ function AppContent() {
         {/* User Views - General Clinical Suite */}
         {!isStaff && (
           <ProtectedRoute>
-            <Routes>
+            <div key={activeTab} className="mg-page-enter">
+              <Routes>
               <Route path="/" element={<DashboardView
                 patientData={patientData}
                 patientRecord={patientRecord}
@@ -681,6 +682,7 @@ function AppContent() {
               />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </div>
           </ProtectedRoute>
         )}
         </Suspense>

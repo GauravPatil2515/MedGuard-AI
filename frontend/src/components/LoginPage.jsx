@@ -101,7 +101,7 @@ export default function LoginPage({ onLoginSuccess }) {
       padding: '24px 16px',
       background: 'linear-gradient(180deg, #f8faf8 0%, #e8f5e9 100%)',
     }}>
-      <div style={{
+      <div className="mg-page-enter" style={{
         width: '100%',
         maxWidth: '420px',
         background: '#ffffff',
