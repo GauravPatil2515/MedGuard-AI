@@ -262,29 +262,6 @@ body {
   box-shadow: var(--shadow-elevated);
 }
 
-.mg-hero-card {
-  background: linear-gradient(135deg, #15803d 0%, #0d382c 100%);
-  color: #ffffff;
-  border-radius: 26px;
-  padding: 24px;
-  box-shadow: 0 18px 40px rgba(13, 56, 44, 0.24);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.mg-glass-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
-  color: #ffffff;
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
 @keyframes laserSweep {
   0% { top: 0%; opacity: 0.5; }
   50% { top: 96%; opacity: 1; }

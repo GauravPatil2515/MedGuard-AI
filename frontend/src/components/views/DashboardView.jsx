@@ -311,62 +311,21 @@ export default function DashboardView({
   return (
     <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
 
-      {/* Modern Emerald Hero Card (Matching SmartMedBox visual rhythm) */}
-      <div className="mg-hero-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-              <span className="mg-glass-pill">
-                <ShieldCheck size={14} /> {adherenceRate}% {t('taken', selectedLang)}
-              </span>
-              <span className="mg-glass-pill">
-                {pendingDoses.length} {pendingDoses.length === 1 ? 'dose due' : 'doses due'}
-              </span>
-              {unresolvedRisks.length > 0 && (
-                <span className="mg-glass-pill" style={{ background: 'rgba(220, 38, 38, 0.35)' }}>
-                  <AlertTriangle size={13} /> {unresolvedRisks.length} Safety Alert
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: '0.85rem', opacity: 0.85, fontWeight: 600 }}>
-              SAFE CAP⁺ Active Protection
-            </div>
-            <h1 style={{ margin: '4px 0 6px', fontSize: '1.75rem', fontWeight: 800, letterSpacing: '-0.025em', color: '#ffffff' }}>
-              {patientData?.patient_name || user?.full_name || 'Mrs. Sumitra Kulkarni'}
-            </h1>
-            <p style={{ margin: 0, fontSize: '0.9rem', opacity: 0.9 }}>
-              Daily regimen monitored for drug interactions, cardiac hERG risk, and vernacular guidance.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-end' }}>
-            <button
-              type="button"
-              onClick={() => onNavigateTab && onNavigateTab('scanner')}
-              style={{
-                background: '#ffffff', color: 'var(--mg-primary)', border: 'none',
-                borderRadius: '999px', padding: '10px 18px', fontWeight: 700,
-                fontSize: '0.85rem', cursor: 'pointer', display: 'inline-flex',
-                alignItems: 'center', gap: '7px', boxShadow: '0 6px 16px rgba(0,0,0,0.12)'
-              }}
-            >
-              <span>{t('scan', selectedLang)}</span>
-              <ArrowRight size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab && onNavigateTab('safety')}
-              style={{
-                background: 'rgba(255,255,255,0.18)', color: '#ffffff', border: 'none',
-                borderRadius: '999px', padding: '8px 16px', fontWeight: 600,
-                fontSize: '0.82rem', cursor: 'pointer'
-              }}
-            >
-              Safety Check
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* Page Header */}
+      <PageHeader
+        title={t('home', selectedLang)}
+        subtitle={`${pendingDoses.length} dose${pendingDoses.length !== 1 ? 's' : ''} due • ${adherenceRate}% taken today`}
+        action={
+          <button
+            onClick={() => onNavigateTab && onNavigateTab('scanner')}
+            className="btn-secondary"
+            style={{ padding: '8px 16px', fontSize: '0.85rem' }}
+          >
+            <span>{t('scan', selectedLang)}</span>
+            <ArrowRight size={15} />
+          </button>
+        }
+      />
 
       {/* Offline provenance is always visible when data comes from the device. */}
       {(edgeMode || (offline && showOfflineData)) && (
