@@ -1,0 +1,27 @@
+Subject: CIIA-6 Working Model Video Submission: SAFE CAP+ (Category B - Technology Institutions)
+
+Respected CiiA Innovation Committee,
+
+Greetings from Team MedGuard-AI / SAFE CAP+.
+
+In accordance with the CiiA-6 application requirements for the 5th December milestone, we are pleased to submit the working product model and trailer video for our project:
+
+• Project Name: SAFE CAP+ (Neuro-Symbolic Medication Safety & Smart Packaging Platform)
+• Category: Category B — Technology Institutions (Pharma, Bio & Chemical Technology / Healthcare Gadgets)
+• Lead Innovator: Gaurav Patil & Team
+
+Please find our 1080p Full HD video trailer showcasing:
+1. Key Benefits & Features: Cyber-physical push-and-turn bottle cap retrofit, zero-jargon patient interface.
+2. Strong USPs: Sub-50 paisa thermal QR label (vs ₹2,500+ IoT caps), vernacular audio guidance in Marathi and Hindi, and validated deep learning pharmacology (hERG cardiotoxicity ROC-AUC 0.8627 + Dual-Stream GNNs).
+3. Caregiver Safety Loop & 21 CFR Part 11: Real-time missed dose escalation via SSE/Firebase and immutable SHA-256 hash-chained audit ledger.
+4. Scope for Commercialization: Readily deployable across primary health centres (PHCs), hospital pharmacies, and commercial pharma packaging lines with zero hardware alterations.
+5. Live Verified Web Prototype: https://safecap-medguard.web.app
+
+Video Link: [INSERT YOUR GOOGLE DRIVE / UNLISTED YOUTUBE LINK HERE]
+(Attached / Uploaded Video File: SAFE_CAP_PLUS_CIIA6_PRODUCT_TRAILER.mp4)
+
+Thank you for providing this national platform to showcase Indian healthcare innovation.
+
+Warm regards,
+Gaurav Patil & Team MedGuard-AI
+SAFE CAP+ Project

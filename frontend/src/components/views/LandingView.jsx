@@ -173,7 +173,7 @@ export default function LandingView({ onNavigateTab }) {
         </div>
         <div className="landing-hero__shot">
           <img
-            src="/assets/screens/dashboard.png"
+            src={`${import.meta.env.BASE_URL}assets/screens/dashboard.png`}
             alt="MedGuard dashboard showing today's doses and medication safety status"
             width="1440"
             height="900"
@@ -204,7 +204,7 @@ export default function LandingView({ onNavigateTab }) {
           <div>
             <div className="landing-shot-frame landing-shot-frame--wide">
               <img
-                src="/assets/screens/safety.png"
+                src={`${import.meta.env.BASE_URL}assets/screens/safety.png`}
                 alt="MedGuard safety screen explaining a Warfarin and Amiodarone warning in plain language"
                 width="1440"
                 height="900"
@@ -219,7 +219,7 @@ export default function LandingView({ onNavigateTab }) {
           <div className="landing-shots__secondary">
             <div className="landing-shot-frame landing-shot-frame--narrow">
               <img
-                src="/assets/screens/caregiver.png"
+                src={`${import.meta.env.BASE_URL}assets/screens/caregiver.png`}
                 alt="MedGuard caregiver screen showing medication adherence and today's dose activity"
                 width="1440"
                 height="900"
