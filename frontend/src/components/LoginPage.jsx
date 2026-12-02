@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Pill, Mail, Lock, User, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 
-export default function LoginPage({ onLoginSuccess }) {
+export default function LoginPage({ onLoginSuccess, onBackToTour }) {
   const { login, register, error: authError, loading } = useAuth();
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({
@@ -449,7 +449,41 @@ export default function LoginPage({ onLoginSuccess }) {
             >
               🛡️ Sign in as Clinical Pharmacist (Admin)
             </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                setFormData(prev => ({ ...prev, email: 'caregiver@medguard.ai', password: 'MedGuard2026!' }));
+                try {
+                  await login('caregiver@medguard.ai', 'MedGuard2026!');
+                  if (onLoginSuccess) onLoginSuccess();
+                } catch (e) {
+                  setLocalError(e.message);
+                }
+              }}
+              style={{
+                width: '100%', padding: '10px 14px', borderRadius: '8px',
+                background: '#ffffff', border: '1px solid #fcd34d',
+                color: '#b45309', fontWeight: 600, fontSize: '0.85rem',
+                cursor: 'pointer', transition: 'all 0.2s'
+              }}
+            >
+              👨‍👦 Sign in as Rahul Kulkarni (Caregiver)
+            </button>
           </div>
+          {onBackToTour && (
+            <button
+              type="button"
+              onClick={onBackToTour}
+              style={{
+                marginTop: '12px', background: 'transparent', border: 'none',
+                color: 'var(--mg-primary)', fontWeight: 600, fontSize: '0.82rem',
+                cursor: 'pointer', textDecoration: 'underline'
+              }}
+            >
+              ← Back to Product Overview &amp; Interaction Sandbox
+            </button>
+          )}
         </div>
 
         <style>{`

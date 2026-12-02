@@ -42,6 +42,14 @@ const DEMO_USERS = {
     role: 'ADMIN',
     full_name: 'Clinical Pharmacist',
   },
+  'caregiver@medguard.ai': {
+    id: 'cg_rahul_01',
+    patient_id: 'patient_mrs_kulkarni_01',
+    email: 'caregiver@medguard.ai',
+    password: 'MedGuard2026!',
+    role: 'CAREGIVER',
+    full_name: 'Rahul Kulkarni (Caregiver)',
+  },
 };
 
 const VERNACULAR_WARNINGS = {

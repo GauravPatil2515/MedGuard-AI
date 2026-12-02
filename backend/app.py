@@ -401,6 +401,23 @@ def login():
             })
             set_refresh_cookie(resp, refresh_token)
             return resp
+        elif email == "caregiver@medguard.ai" and password == "MedGuard2026!":
+            cg_uid = "cg_rahul_01"
+            access_token = create_access_token(cg_uid, "CAREGIVER", email)
+            refresh_token = create_refresh_token(cg_uid)
+            resp = jsonify({
+                "user": {
+                    "id": cg_uid,
+                    "patient_id": "patient_mrs_kulkarni_01",
+                    "email": email,
+                    "role": "CAREGIVER",
+                    "full_name": "Rahul Kulkarni (Caregiver)"
+                },
+                "access_token": access_token,
+                "refresh_token": refresh_token
+            })
+            set_refresh_cookie(resp, refresh_token)
+            return resp
 
         user = session.query(User).filter(User.email == email).first()
         if not user:
@@ -489,6 +506,8 @@ def refresh_token_endpoint():
                 return respond(create_access_token(user_id, "PATIENT", "demo@medguard.ai"))
             elif user_id == "usr_demo_admin":
                 return respond(create_access_token(user_id, "ADMIN", "admin@medguard.ai"))
+            elif user_id == "cg_rahul_01":
+                return respond(create_access_token(user_id, "CAREGIVER", "caregiver@medguard.ai"))
             return jsonify({"error": "User not found"}), 404
 
         role_str = user.role.value if hasattr(user.role, "value") else str(user.role)

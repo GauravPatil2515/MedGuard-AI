@@ -118,6 +118,9 @@ function AppContent() {
   const { user, isAuthenticated, login, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [showLoginScreen, setShowLoginScreen] = useState(() =>
+    new URLSearchParams(window.location.search).has('login')
+  );
 
   // Role separation: caregivers monitor, staff scan/administer, patients take doses.
   const isCaregiver = user?.role === 'CAREGIVER';
@@ -521,11 +524,60 @@ function AppContent() {
     );
   }
 
-  // Show login page if not authenticated
+  // Show interactive LandingView first, with smooth switch to LoginPage
   if (!isAuthenticated) {
+    if (showLoginScreen) {
+      return (
+        <PublicRoute>
+          <LoginPage
+            onLoginSuccess={() => window.location.reload()}
+            onBackToTour={() => setShowLoginScreen(false)}
+          />
+        </PublicRoute>
+      );
+    }
+
     return (
       <PublicRoute>
-        <LoginPage onLoginSuccess={() => window.location.reload()} />
+        <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--mg-canvas)' }}>
+          <header style={{
+            position: 'sticky', top: 0, zIndex: 100,
+            background: 'rgba(255, 255, 255, 0.88)', backdropFilter: 'blur(12px)',
+            borderBottom: '1px solid var(--mg-card-border)'
+          }}>
+            <div style={{
+              maxWidth: '1200px', margin: '0 auto', padding: '0 20px', height: '64px',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  width: '36px', height: '36px', borderRadius: '10px',
+                  background: 'var(--mg-primary)', color: '#ffffff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontWeight: 800, fontSize: '0.85rem'
+                }}>SC⁺</div>
+                <strong style={{ fontSize: '1.1rem', color: 'var(--mg-text-main)' }}>
+                  SAFE CAP⁺ <span style={{ fontWeight: 500, color: 'var(--mg-text-muted)', fontSize: '0.88rem' }}>| MedGuard AI</span>
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLoginScreen(true)}
+                className="btn-primary"
+                style={{ padding: '9px 18px', fontSize: '0.88rem' }}
+              >
+                Sign In / Demo
+              </button>
+            </div>
+          </header>
+          <main style={{ flex: 1 }}>
+            <Suspense fallback={<div style={{ padding: '40px 20px' }}><Skeleton variant="page" count={3} label="Loading overview" /></div>}>
+              <LandingView onNavigateTab={(tab) => {
+                if (tab === 'login' || tab === 'dashboard') setShowLoginScreen(true);
+              }} />
+            </Suspense>
+          </main>
+        </div>
       </PublicRoute>
     );
   }
